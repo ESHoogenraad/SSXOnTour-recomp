@@ -1,8 +1,8 @@
 # Building on Windows
 
 Status: runs. Played on two PCs so far, a laptop (Ryzen 5 5500U with its built-in Radeon GPU) and a desktop (GeForce
-RTX 4090): menus, Quick Play events, split screen (briefly), saving, sound, the launcher and the keyboard. Not tried
-yet: a whole Tour, controllers (Xbox ones, through XInput), and Intel GPUs.
+RTX 4090): menus, Quick Play events, split screen (briefly), saving, sound, the launcher, the keyboard and a DualSense
+over USB. Not tried yet: a whole Tour, Intel GPUs, Xbox controllers, controllers over Bluetooth, and rumble.
 
 You need Windows 10 or 11 (x64), your own NTSC-U rip of the disc, and:
 
@@ -17,8 +17,8 @@ Put `default.xbe` and `data\` in `game\` in this repository, then run from the r
     tools\build.bat
 
 `setup.ps1` fetches the xboxrecomp toolkit into `..\xboxrecomp-ssxot`, `regen.ps1` translates the game to C, and
-`build.bat` makes `build\ssxot_recomp.exe` and `build\launcher.exe`. After a change to `src\ssxot_overrides.c`, run
-`scripts\regen.ps1 lift` and build again.
+`build.bat` makes `build\ssxot_recomp.exe` and `build\launcher.exe`; the first time it also downloads SDL2, which reads
+the controllers. After a change to `src\ssxot_overrides.c`, run `scripts\regen.ps1 lift` and build again.
 
 To play, start `build\launcher.exe`. Saves go to `%LOCALAPPDATA%\xboxrecomp\UDATA\45410082\`.
 

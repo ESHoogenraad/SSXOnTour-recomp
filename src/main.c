@@ -956,7 +956,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
             settings_load_env();
     }
 #ifdef _WIN32
-    /* RECOMP_USB_PADS: as many emulated pads as XInput controllers are
+    /* RECOMP_USB_PADS: as many emulated pads as controllers are
      * plugged in at start (1..4), so a second controller makes Multi Play
      * (2-player split-screen) available. Scripted runs (RECOMP_NO_HOST_PAD)
      * keep one; set it to force a count. */
@@ -964,12 +964,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
         const char *nh = getenv("RECOMP_NO_HOST_PAD");
         int pads = 0;
         if (!(nh && *nh && *nh != '0')) {
+            extern void xbox_InputInit(void);
+            extern BOOL xbox_InputIsConnected(DWORD port);
             DWORD i;
-            for (i = 0; i < 4; i++) {
-                XINPUT_STATE st;
-                if (XInputGetState(i, &st) == ERROR_SUCCESS)
-                    pads++;
-            }
+            xbox_InputInit();
+            for (i = 0; i < 4; i++)
+                pads += xbox_InputIsConnected(i) ? 1 : 0;
         }
         if (pads > 1) {
             char n[4];
