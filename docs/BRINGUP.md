@@ -60,6 +60,22 @@ gives a different camera, and the ink lines came and went. Verified with `RECOMP
 `RECOMP_SKIP_INTRO` (default on) skips the EA logo and intro movie through `RECOMP_EMPTY_FILES`, which serves
 matching game files as empty (`tests/kernel_mods`). Verified.
 
+## Frame rate in events
+
+- The menus draw 60 frames a second and events 30, as on the console, with the logic at 60 in both. Cause: the main loop
+  (`0x001BC310`, object at `0x003E29D0`) runs the logic in fixed steps of 1/60 s, all that are due (at most 12), and then
+  draws once; while the byte at + `0x38` is set it waits for at least two steps before it draws. The race's update
+  (`0x000DE4F0`) sets it on every step; leaving the race (`0x000DD930`) clears it. SSX 3 has the same byte, and SSX3-recomp
+  clears it the same way (its `sub_000CC8F0`).
+- `src/ssxot_overrides.c` clears it after the update, so events draw at 60 with the logic unchanged; `RECOMP_FPS30=1` keeps
+  the original rate. The race's draw takes its time step from the steps since the last draw (race + `0x78`), so it needs no
+  change. A computer that cannot draw 60 draws fewer frames, less evenly spaced; the game does not slow down.
+- Verified by recording the rider on every step with a fixed random seed: without button presses the same ride at 30 and at
+  60 is equal in every one of 2,665 steps, at 59.99 steps a second (`RECOMP_LOOP_TRACE=1` logs steps and draws per second).
+  With the same button presses the first jump came one step apart, probably from when the game reads the controller. Split
+  screen ran for half a minute. Not checked: a run to the finish, the start countdown, the results, replays, a whole Tour,
+  motion blur in motion, and by ear whether the sound stays in step.
+
 ## Widescreen
 
 - `D3DXMatrixPerspectiveFovLH` is `0x002D5733` (stores +1.0 at +0x2C; the RH variant `0x002D569F` stores -1.0).
