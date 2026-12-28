@@ -61,8 +61,10 @@ Not supported yet:
 
 - **Other regions.** Only the North American (NTSC-U) version works. Another version has its code at other addresses
   and is refused; [docs/BRINGUP.md](docs/BRINGUP.md) explains what a port to it involves.
-- **Windows, macOS, browser.** Linux x86-64 only. (The Windows and WebAssembly builds this project inherited have not
-  been tried with this game.)
+- **macOS, browser.** (The WebAssembly build this project inherited has not been tried with this game.)
+
+Windows (x64) works, but is new, tried on one computer so far, and only built from the source code: see
+[docs/WINDOWS.md](docs/WINDOWS.md).
 
 ## Get started
 

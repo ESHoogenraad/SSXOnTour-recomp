@@ -2,9 +2,9 @@
  * launcher.exe -- pick the game files and settings, then start the game.
  *
  * The onboarding path: unpack the release, run launcher.exe, point it at
- * the folder of your SSX 3 rip (default.xbe + data\), choose display
+ * the folder of your SSX On Tour rip (default.xbe + data\), choose display
  * options, press Play. The choices are kept in launcher.ini next to the
- * launcher and passed to ssx3_recomp.exe as its RECOMP_* settings (the
+ * launcher and passed to ssxot_recomp.exe as its RECOMP_* settings (the
  * game reads nothing else), so everything here can also be set by hand.
  *
  * Plain Win32 (no runtime to install). Controllers are listed from XInput,
@@ -27,16 +27,16 @@
 #pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' " \
                         "version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 
-#define GAME_EXE   "ssx3_recomp.exe"
-#define TITLE_ID   0x4541003Cu      /* SSX 3: PAL and NTSC-U share it (regen picks the build) */
+#define GAME_EXE   "ssxot_recomp.exe"
+#define TITLE_ID   0x45410082u      /* SSX On Tour */
 #define XBE_ENTRY_KEY_RETAIL 0xA8FC57ABu   /* the header's entry point is XORed with one */
 #define XBE_ENTRY_KEY_DEBUG  0x94859D4Bu
 
 enum {
     ID_PATH = 100, ID_BROWSE, ID_STATUS,
-    ID_RES, ID_ASPECT, ID_MSAA, ID_ANISO, ID_DRAWDIST, ID_SHADOWS, ID_AUDIO, ID_HUDEDGES, ID_FULLSCREEN, ID_CRT,
-    ID_MBLUR, ID_CAM, ID_FPS, ID_HDTEX,
-    ID_SKIPINTRO, ID_FASTBOOT, ID_DEBUGMENU, ID_MONEY, ID_LOGLEVEL,
+    ID_RES, ID_ASPECT, ID_MSAA, ID_ANISO, ID_AUDIO, ID_HUDEDGES, ID_FULLSCREEN, ID_CRT,
+    ID_INK, ID_FPS,
+    ID_SKIPINTRO, ID_LOGLEVEL,
     ID_PAD0, ID_PAD1, ID_PAD2, ID_PAD3, ID_KEYS,
     ID_LOGS, ID_PLAY,
     ID_TIMER = 1
@@ -62,16 +62,6 @@ static const struct { const char *label, *value; } k_aniso[] = {
     {"4x anisotropic", "4"},
     {"8x anisotropic", "8"},
     {"16x anisotropic (sharpest)", "16"},
-};
-static const struct { const char *label, *value; } k_drawdist[] = {
-    {"Original", "1"},
-    {"Far (1.5x)", "1.5"},
-    {"Maximum (2x)", "2"},
-};
-static const struct { const char *label, *value; } k_shadows[] = {
-    {"Original (128x128)", "1"},
-    {"High (512x512)", "4"},
-    {"Ultra (1024x1024)", "8"},
 };
 static const struct { const char *label, *value; } k_audio[] = {
     {"Stereo", "2"},
@@ -156,13 +146,14 @@ static int check_game(const char *dir, char *msg, size_t n)
     char xbe[MAX_PATH], data[MAX_PATH], name[48];
     unsigned id = 0, entry = 0;
     if (!*dir) {
-        snprintf(msg, n, "Choose the folder of your SSX 3 game files (the one with default.xbe).");
+        snprintf(msg, n, "Choose the folder with your unpacked game files (default.xbe and data\\), not the .iso file.");
         return 0;
     }
     snprintf(xbe, sizeof xbe, "%s\\default.xbe", dir);
     snprintf(data, sizeof data, "%s\\data", dir);
     if (!file_exists(xbe)) {
-        snprintf(msg, n, "No default.xbe in this folder. Pick the folder that holds default.xbe and data\\.");
+        snprintf(msg, n, "No default.xbe in this folder. Pick the unpacked game folder (default.xbe and data\\), "
+                 "not the .iso file.");
         return 0;
     }
     if (!read_xbe(xbe, &id, &entry, name, sizeof name)) {
@@ -174,13 +165,13 @@ static int check_game(const char *dir, char *msg, size_t n)
         return 0;
     }
     if (id != TITLE_ID) {
-        snprintf(msg, n, "This is %s (title %08X). This build needs SSX 3 (4541003C).",
+        snprintf(msg, n, "This is %s (title %08X). This build needs SSX On Tour (45410082).",
                  *name ? name : "another game", id);
         return 0;
     }
     if ((entry ^ XBE_ENTRY_KEY_RETAIL) != VA(0x001A2C40) && (entry ^ XBE_ENTRY_KEY_DEBUG) != VA(0x001A2C40)) {
-        snprintf(msg, n, "This is another build of SSX 3 than this program was made for (" SSX3_BUILD_NAME
-                 "). Build it from source for your copy: docs/PORTS.md.");
+        snprintf(msg, n, "This is another build of SSX On Tour than this program was made for (" SSX3_BUILD_NAME
+                 "). docs/BRINGUP.md says what a port to it involves.");
         return 0;
     }
     snprintf(msg, n, "Found %s (" SSX3_BUILD_NAME "). Ready to play.", name);
@@ -207,7 +198,7 @@ static void browse(void)
         DWORD opt = 0;
         IFileOpenDialog_GetOptions(dlg, &opt);
         IFileOpenDialog_SetOptions(dlg, opt | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
-        IFileOpenDialog_SetTitle(dlg, L"Choose the SSX 3 game folder (with default.xbe and data)");
+        IFileOpenDialog_SetTitle(dlg, L"Choose the SSX On Tour game folder (with default.xbe and data)");
     }
     if (SUCCEEDED(IFileOpenDialog_Show(dlg, s_wnd))) {
         IShellItem *it = NULL;
@@ -291,36 +282,47 @@ static void ini_set_int(const char *key, int v)
     WritePrivateProfileStringA("launcher", key, b, s_ini);
 }
 
+/* A folder next to the launcher, or beside the folder it is in (build\ in a
+ * clone), that holds `file`. 0 = neither does. */
+static int find_near(const char *folder, const char *file, char *out, size_t n)
+{
+    static const char *const up[] = {"", "\\.."};
+    int i;
+    for (i = 0; i < 2; i++) {
+        char rel[MAX_PATH], full[MAX_PATH], probe[MAX_PATH];
+        DWORD len;
+        snprintf(rel, sizeof rel, "%s%s\\%s", s_dir, up[i], folder);
+        len = GetFullPathNameA(rel, sizeof full, full, NULL);
+        if (!len || len >= sizeof full)
+            continue;
+        snprintf(probe, sizeof probe, "%s\\%s", full, file);
+        if (file_exists(probe)) {
+            snprintf(out, n, "%s", full);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void load_settings(void)
 {
-    char dir[MAX_PATH] = "";
+    char dir[MAX_PATH] = "", xbe[MAX_PATH + 16];
     GetPrivateProfileStringA("launcher", "game_dir", "", dir, sizeof dir, s_ini);
-    if (!*dir) {
-        /* First run: a game\ folder next to the launcher, if there is one. */
-        char cand[MAX_PATH];
-        snprintf(cand, sizeof cand, "%s\\game\\default.xbe", s_dir);
-        if (file_exists(cand))
-            snprintf(dir, sizeof dir, "%s\\game", s_dir);
-    }
+    snprintf(xbe, sizeof xbe, "%s\\default.xbe", dir);
+    if (!*dir || !file_exists(xbe))     /* first run, or the files have moved */
+        find_near("game", "default.xbe", dir, sizeof dir);
     SetDlgItemTextA(s_wnd, ID_PATH, dir);
     SendDlgItemMessageA(s_wnd, ID_RES, CB_SETCURSEL, ini_int("resolution", 0), 0);
     SendDlgItemMessageA(s_wnd, ID_ASPECT, CB_SETCURSEL, ini_int("aspect", 0), 0);
     SendDlgItemMessageA(s_wnd, ID_MSAA, CB_SETCURSEL, ini_int("msaa", 2), 0);
     SendDlgItemMessageA(s_wnd, ID_ANISO, CB_SETCURSEL, ini_int("aniso", 3), 0);
-    SendDlgItemMessageA(s_wnd, ID_DRAWDIST, CB_SETCURSEL, ini_int("draw_distance", 1), 0);
-    SendDlgItemMessageA(s_wnd, ID_SHADOWS, CB_SETCURSEL, ini_int("shadows", 1), 0);
     SendDlgItemMessageA(s_wnd, ID_AUDIO, CB_SETCURSEL, ini_int("audio_output", 0), 0);
     CheckDlgButton(s_wnd, ID_FULLSCREEN, ini_int("fullscreen", 0));
     CheckDlgButton(s_wnd, ID_CRT, ini_int("crt", 0));
-    CheckDlgButton(s_wnd, ID_MBLUR, ini_int("motion_blur", 0));
-    CheckDlgButton(s_wnd, ID_CAM, ini_int("modern_camera", 0));
+    CheckDlgButton(s_wnd, ID_INK, ini_int("ink", 0));
     CheckDlgButton(s_wnd, ID_FPS, ini_int("fps_counter", 0));
-    CheckDlgButton(s_wnd, ID_HDTEX, ini_int("hd_textures", 1));
     CheckDlgButton(s_wnd, ID_HUDEDGES, ini_int("hud_edges", 1));
     CheckDlgButton(s_wnd, ID_SKIPINTRO, ini_int("skip_intro", 1));
-    CheckDlgButton(s_wnd, ID_FASTBOOT, ini_int("fast_boot", 1));
-    CheckDlgButton(s_wnd, ID_DEBUGMENU, ini_int("debug_menu", 0));
-    CheckDlgButton(s_wnd, ID_MONEY, ini_int("money_cheat", 0));
     SendDlgItemMessageA(s_wnd, ID_LOGLEVEL, CB_SETCURSEL, ini_int("log_level", 2), 0);
     update_status();
 }
@@ -334,20 +336,13 @@ static void save_settings(void)
     ini_set_int("aspect", (int)SendDlgItemMessageA(s_wnd, ID_ASPECT, CB_GETCURSEL, 0, 0));
     ini_set_int("msaa", (int)SendDlgItemMessageA(s_wnd, ID_MSAA, CB_GETCURSEL, 0, 0));
     ini_set_int("aniso", (int)SendDlgItemMessageA(s_wnd, ID_ANISO, CB_GETCURSEL, 0, 0));
-    ini_set_int("draw_distance", (int)SendDlgItemMessageA(s_wnd, ID_DRAWDIST, CB_GETCURSEL, 0, 0));
-    ini_set_int("shadows", (int)SendDlgItemMessageA(s_wnd, ID_SHADOWS, CB_GETCURSEL, 0, 0));
     ini_set_int("audio_output", (int)SendDlgItemMessageA(s_wnd, ID_AUDIO, CB_GETCURSEL, 0, 0));
     ini_set_int("fullscreen", IsDlgButtonChecked(s_wnd, ID_FULLSCREEN) == BST_CHECKED);
     ini_set_int("crt", IsDlgButtonChecked(s_wnd, ID_CRT) == BST_CHECKED);
-    ini_set_int("motion_blur", IsDlgButtonChecked(s_wnd, ID_MBLUR) == BST_CHECKED);
-    ini_set_int("modern_camera", IsDlgButtonChecked(s_wnd, ID_CAM) == BST_CHECKED);
+    ini_set_int("ink", IsDlgButtonChecked(s_wnd, ID_INK) == BST_CHECKED);
     ini_set_int("fps_counter", IsDlgButtonChecked(s_wnd, ID_FPS) == BST_CHECKED);
-    ini_set_int("hd_textures", IsDlgButtonChecked(s_wnd, ID_HDTEX) == BST_CHECKED);
     ini_set_int("hud_edges", IsDlgButtonChecked(s_wnd, ID_HUDEDGES) == BST_CHECKED);
     ini_set_int("skip_intro", IsDlgButtonChecked(s_wnd, ID_SKIPINTRO) == BST_CHECKED);
-    ini_set_int("fast_boot", IsDlgButtonChecked(s_wnd, ID_FASTBOOT) == BST_CHECKED);
-    ini_set_int("debug_menu", IsDlgButtonChecked(s_wnd, ID_DEBUGMENU) == BST_CHECKED);
-    ini_set_int("money_cheat", IsDlgButtonChecked(s_wnd, ID_MONEY) == BST_CHECKED);
     ini_set_int("log_level", (int)SendDlgItemMessageA(s_wnd, ID_LOGLEVEL, CB_GETCURSEL, 0, 0));
 }
 
@@ -365,7 +360,7 @@ static void play(void)
     if (!file_exists(exe)) {
         MessageBoxA(s_wnd, GAME_EXE " was not found next to the launcher.\n"
                     "Keep launcher.exe in the same folder as " GAME_EXE ".",
-                    "SSX 3", MB_ICONERROR);
+                    "SSX On Tour", MB_ICONERROR);
         return;
     }
     save_settings();
@@ -373,6 +368,15 @@ static void play(void)
     /* The game's settings, inherited through the environment. */
     SetEnvironmentVariableA("RECOMP_GAME_DIR", dir);
     SetEnvironmentVariableA("RECOMP_KEYBOARD", "1");
+    {
+        /* Asset mods (docs/MODS.md): the game itself looks only in its
+         * working directory, which is the launcher's folder. */
+        char mods[MAX_PATH];
+        if (!GetEnvironmentVariableA("RECOMP_MODS_DIR", NULL, 0)
+            && find_near("mods", "load-order.txt", mods, sizeof mods))
+            SetEnvironmentVariableA("RECOMP_MODS_DIR", mods);
+    }
+    SetEnvironmentVariableA("RECOMP_SETTINGS_INI", s_ini);      /* the game's own menu saves there */
     SetEnvironmentVariableA("RECOMP_RES", res > 0 && res < (int)(sizeof k_res / sizeof k_res[0])
                                           ? k_res[res].value : NULL);
     SetEnvironmentVariableA("RECOMP_WIDESCREEN", asp >= 0 && asp < (int)(sizeof k_aspect / sizeof k_aspect[0])
@@ -384,27 +388,28 @@ static void play(void)
         aa = (int)SendDlgItemMessageA(s_wnd, ID_ANISO, CB_GETCURSEL, 0, 0);
         SetEnvironmentVariableA("RECOMP_ANISO", aa >= 0 && aa < (int)(sizeof k_aniso / sizeof k_aniso[0])
                                                 ? k_aniso[aa].value : NULL);
-        aa = (int)SendDlgItemMessageA(s_wnd, ID_DRAWDIST, CB_GETCURSEL, 0, 0);
-        SetEnvironmentVariableA("RECOMP_DRAW_DIST", aa >= 0 && aa < (int)(sizeof k_drawdist / sizeof k_drawdist[0])
-                                                    ? k_drawdist[aa].value : NULL);
-        aa = (int)SendDlgItemMessageA(s_wnd, ID_SHADOWS, CB_GETCURSEL, 0, 0);
-        SetEnvironmentVariableA("RECOMP_SHADOW_RES", aa >= 0 && aa < (int)(sizeof k_shadows / sizeof k_shadows[0])
-                                                     ? k_shadows[aa].value : NULL);
         aa = (int)SendDlgItemMessageA(s_wnd, ID_AUDIO, CB_GETCURSEL, 0, 0);
         SetEnvironmentVariableA("RECOMP_AUDIO_CHANNELS", aa >= 0 && aa < (int)(sizeof k_audio / sizeof k_audio[0])
                                                          ? k_audio[aa].value : NULL);
     }
     SetEnvironmentVariableA("RECOMP_FULLSCREEN", IsDlgButtonChecked(s_wnd, ID_FULLSCREEN) ? "1" : NULL);
     SetEnvironmentVariableA("RECOMP_CRT", IsDlgButtonChecked(s_wnd, ID_CRT) ? "1" : NULL);
-    SetEnvironmentVariableA("RECOMP_MBLUR", IsDlgButtonChecked(s_wnd, ID_MBLUR) ? "0.5" : NULL);
-    SetEnvironmentVariableA("RECOMP_CAM", IsDlgButtonChecked(s_wnd, ID_CAM) ? "1" : NULL);
+    SetEnvironmentVariableA("RECOMP_INK", IsDlgButtonChecked(s_wnd, ID_INK) ? "1" : NULL);
+    {
+        /* Set in the game's own menu, which saves to the same ini: 0..4 = 0..100 %. */
+        static const char *const keys[] = {"ink_color", "ink_sharpen", "ink_lines"};
+        static const char *const vars[] = {"RECOMP_INK_COLOR", "RECOMP_INK_SHARPEN", "RECOMP_INK_LINES"};
+        int i;
+        for (i = 0; i < 3; i++) {
+            char pct[8];
+            int v = ini_int(keys[i], 4);
+            snprintf(pct, sizeof pct, "%d", (v < 0 || v > 4 ? 4 : v) * 25);
+            SetEnvironmentVariableA(vars[i], pct);
+        }
+    }
     SetEnvironmentVariableA("RECOMP_FPS_OVERLAY", IsDlgButtonChecked(s_wnd, ID_FPS) ? "1" : NULL);
-    SetEnvironmentVariableA("RECOMP_HDTEX", IsDlgButtonChecked(s_wnd, ID_HDTEX) ? NULL : "0");
     SetEnvironmentVariableA("RECOMP_HUD_EDGES", IsDlgButtonChecked(s_wnd, ID_HUDEDGES) ? NULL : "0");
     SetEnvironmentVariableA("RECOMP_SKIP_INTRO", IsDlgButtonChecked(s_wnd, ID_SKIPINTRO) ? "1" : "0");
-    SetEnvironmentVariableA("RECOMP_FAST_BOOT", IsDlgButtonChecked(s_wnd, ID_FASTBOOT) ? NULL : "0");
-    SetEnvironmentVariableA("RECOMP_DEBUG_MENU", IsDlgButtonChecked(s_wnd, ID_DEBUGMENU) ? "1" : NULL);
-    SetEnvironmentVariableA("RECOMP_MONEY_CHEAT", IsDlgButtonChecked(s_wnd, ID_MONEY) ? "1" : NULL);
     {
         int ll = (int)SendDlgItemMessageA(s_wnd, ID_LOGLEVEL, CB_GETCURSEL, 0, 0);
         SetEnvironmentVariableA("RECOMP_LOG_LEVEL", ll >= 0 && ll < (int)(sizeof k_loglevel / sizeof k_loglevel[0])
@@ -417,7 +422,7 @@ static void play(void)
     if (!CreateProcessA(exe, cmd, NULL, NULL, FALSE, 0, NULL, s_dir, &si, &pi)) {
         char m[256];
         snprintf(m, sizeof m, "Could not start " GAME_EXE " (error %lu).", GetLastError());
-        MessageBoxA(s_wnd, m, "SSX 3", MB_ICONERROR);
+        MessageBoxA(s_wnd, m, "SSX On Tour", MB_ICONERROR);
         return;
     }
     CloseHandle(pi.hThread);
@@ -436,7 +441,7 @@ static void open_logs(void)
         *slash = 0;
     strncat(logs, "\\logs", sizeof logs - strlen(logs) - 1);
     if (!dir_exists(logs)) {
-        MessageBoxA(s_wnd, "No logs yet: they appear after the game has run once.", "SSX 3",
+        MessageBoxA(s_wnd, "No logs yet: they appear after the game has run once.", "SSX On Tour",
                     MB_ICONINFORMATION);
         return;
     }
@@ -492,8 +497,8 @@ static void build(void)
     int y = 14, i;
     HWND cb;
     char auto_res[96];
-    add("STATIC", "SSX 3", 0, -1, 20, y, 300, 30, s_title);
-    add("STATIC", "static recompilation for Windows", 0, -1, 104, y + 11, 300, 18, s_font);
+    add("STATIC", "SSX On Tour", 0, -1, 20, y, 300, 30, s_title);
+    add("STATIC", "static recompilation for Windows", 0, -1, 170, y + 11, 300, 18, s_font);
     y += 44;
 
     add("STATIC", "Game files", 0, -1, 20, y, 400, 18, s_bold);
@@ -527,16 +532,6 @@ static void build(void)
     for (i = 0; i < (int)(sizeof k_aniso / sizeof k_aniso[0]); i++)
         SendMessageA(cb, CB_ADDSTRING, 0, (LPARAM)k_aniso[i].label);
     y += 30;
-    add("STATIC", "Draw distance", 0, -1, 20, y + 4, 115, 20, s_font);
-    cb = add("COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, ID_DRAWDIST, 140, y, 260, 200, s_font);
-    for (i = 0; i < (int)(sizeof k_drawdist / sizeof k_drawdist[0]); i++)
-        SendMessageA(cb, CB_ADDSTRING, 0, (LPARAM)k_drawdist[i].label);
-    y += 30;
-    add("STATIC", "Shadow quality", 0, -1, 20, y + 4, 115, 20, s_font);
-    cb = add("COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, ID_SHADOWS, 140, y, 260, 200, s_font);
-    for (i = 0; i < (int)(sizeof k_shadows / sizeof k_shadows[0]); i++)
-        SendMessageA(cb, CB_ADDSTRING, 0, (LPARAM)k_shadows[i].label);
-    y += 30;
     add("STATIC", "Audio output", 0, -1, 20, y + 4, 115, 20, s_font);
     cb = add("COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, ID_AUDIO, 140, y, 260, 200, s_font);
     for (i = 0; i < (int)(sizeof k_audio / sizeof k_audio[0]); i++)
@@ -546,14 +541,9 @@ static void build(void)
     y += 24;
     add("BUTTON", "CRT TV shader (needs a resolution above 480p)", BS_AUTOCHECKBOX | WS_TABSTOP, ID_CRT, 20, y, 400, 22, s_font);
     y += 24;
-    add("BUTTON", "Motion blur (riders stay sharp)", BS_AUTOCHECKBOX | WS_TABSTOP, ID_MBLUR, 20, y, 300, 22, s_font);
-    y += 24;
-    add("BUTTON", "Modern camera (smoother follow, speed FOV, shake)", BS_AUTOCHECKBOX | WS_TABSTOP, ID_CAM, 20, y, 400, 22, s_font);
+    add("BUTTON", "Ink && Color (outlines and richer colours)", BS_AUTOCHECKBOX | WS_TABSTOP, ID_INK, 20, y, 400, 22, s_font);
     y += 24;
     add("BUTTON", "FPS counter (F3 toggles in game)", BS_AUTOCHECKBOX | WS_TABSTOP, ID_FPS, 20, y, 300, 22, s_font);
-    y += 24;
-    add("BUTTON", "HD textures (Bl4ckH4nd's HD texture pack)",
-        BS_AUTOCHECKBOX | WS_TABSTOP, ID_HDTEX, 20, y, 480, 22, s_font);
     y += 24;
     add("BUTTON", "HUD at the screen edges (widescreen)", BS_AUTOCHECKBOX | WS_TABSTOP, ID_HUDEDGES,
         20, y, 480, 22, s_font);
@@ -563,15 +553,6 @@ static void build(void)
     y += 24;
     add("BUTTON", "Skip the intro movies", BS_AUTOCHECKBOX | WS_TABSTOP, ID_SKIPINTRO, 20, y, 300, 22, s_font);
     y += 24;
-    add("BUTTON", "Fast boot (shorter title and hard-disk-check waits)", BS_AUTOCHECKBOX | WS_TABSTOP,
-        ID_FASTBOOT, 20, y, 480, 22, s_font);
-    y += 24;
-    add("BUTTON", "Debug mode: EA's quick-start menu (press Start on the title screen)",
-        BS_AUTOCHECKBOX | WS_TABSTOP, ID_DEBUGMENU, 20, y, 480, 22, s_font);
-    y += 24;
-    add("BUTTON", "Testing: Home key gives player 1 200,000 money", BS_AUTOCHECKBOX | WS_TABSTOP,
-        ID_MONEY, 20, y, 480, 22, s_font);
-    y += 28;
     add("STATIC", "Log detail", 0, -1, 20, y + 4, 115, 20, s_font);
     cb = add("COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, ID_LOGLEVEL, 140, y, 260, 200, s_font);
     for (i = 0; i < (int)(sizeof k_loglevel / sizeof k_loglevel[0]); i++)
@@ -651,6 +632,13 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     dc = GetDC(NULL);
     s_dpi = GetDeviceCaps(dc, LOGPIXELSY);
     ReleaseDC(NULL, dc);
+    {
+        /* The window does not scroll: on a small screen with a large scale (1080p at 150 %) it is
+         * drawn smaller instead, so that Play stays on the screen. About 820 units with the frame. */
+        RECT wa;
+        int most = SystemParametersInfoA(SPI_GETWORKAREA, 0, &wa, 0) ? MulDiv(wa.bottom - wa.top, 96, 820) : s_dpi;
+        if (s_dpi > most) s_dpi = most < 72 ? 72 : most;
+    }
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     InitCommonControls();
 
@@ -667,9 +655,9 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
     wc.hIcon = LoadIcon(NULL, IDI_APPLICATION);
     wc.hbrBackground = s_bg;
-    wc.lpszClassName = "SSX3Launcher";
+    wc.lpszClassName = "SSXOnTourLauncher";
     RegisterClassA(&wc);
-    s_wnd = CreateWindowExA(0, wc.lpszClassName, "SSX 3 Launcher",
+    s_wnd = CreateWindowExA(0, wc.lpszClassName, "SSX On Tour Launcher",
                             WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
                             CW_USEDEFAULT, CW_USEDEFAULT, S(520), S(600), NULL, NULL, inst, NULL);
     if (!s_wnd)

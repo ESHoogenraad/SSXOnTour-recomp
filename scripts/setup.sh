@@ -37,7 +37,8 @@ else
     elif git -C "$TK" apply --reverse --check "$HERE/patches/xboxrecomp-local.patch" 2>/dev/null; then
         echo "toolkit: local patch already applied"
     else
-        echo "toolkit has other local changes; leaving it alone" >&2
+        echo "$TK does not match patches/xboxrecomp-local.patch and is left alone." >&2
+        echo "If you did not change it yourself (the patch is newer), delete that folder and run this again." >&2
     fi
 fi
 
