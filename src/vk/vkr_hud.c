@@ -232,17 +232,38 @@ static int hud_bar_end(const HudBox *b, const HudBox *bar)
         && (fabsf(bar->x1 - b->x0) <= 1.0f || fabsf(bar->x0 - b->x1) <= 1.0f);
 }
 
+/* Beside each other, not one above the other. */
+static int hud_level(const HudBox *a, const HudBox *b)
+{
+    float ha = hud_height(a), hb = hud_height(b);
+    return (a->y1 < b->y1 ? a->y1 : b->y1) - (a->y0 > b->y0 ? a->y0 : b->y0) > 0.25f * (ha < hb ? ha : hb);
+}
+
+/* Which edge of the screen, or of the player's half, it starts at: hud_place's
+ * 15%. */
+static int hud_edge(const HudBox *b, float gw)
+{
+    float w = part_w(b, gw), x = part_x(b, gw);
+    return b->x0 - x < 0.15f * w ? 1 : b->x1 - x > 0.85f * w ? 2 : 0;
+}
+
 /* Glyphs joined into lines of text: each line's box, at its root. The pieces
  * are in the order they are drawn: text on a panel comes after it, and is no
  * line with what was drawn before the panel, however close (the song's name
  * and "Lead by ..."). split: nor is what only touches a picture, or what is
  * drawn right after a small one and over its edges: the rays of a player's
- * marker, which pass under the clock, itself drawn before and after them. */
-static void hud_lines(const HudBox *box, int n, const int *order, int split, unsigned char *glyph, int *run, HudBox *runbox)
+ * marker, which pass under the clock, itself drawn before and after them.
+ * Lines above each other are one (a title), but not one from the screen's edge
+ * with one that does not start there: the name of a long trick ends right over
+ * the last letters of "MOVE & HOLD!", which run up to the right, and took the
+ * prompt to the edge with it. */
+static void hud_lines(const HudBox *box, int n, const int *order, float gw, int split,
+                      unsigned char *glyph, int *run, HudBox *runbox)
 {
     static int after[HUD_MAX_BOXES];    /* the last picture before a glyph that it lies on, -1 none */
     static int ray_of[HUD_MAX_BOXES];   /* the small picture it is a ray of, -1 none */
-    int i, j, p, q;
+    static int row[HUD_MAX_BOXES];      /* its letters beside each other */
+    int i, j, p, q, above;
     for (i = 0; i < n; i++) {
         run[i] = i;
         runbox[i] = box[i];
@@ -265,12 +286,18 @@ static void hud_lines(const HudBox *box, int n, const int *order, int split, uns
                 && (split ? hud_near(&box[t], &box[o], HUD_TOUCH_PX) : hud_inside(&box[t], &box[o])))
                 after[t] = o;
         }
-    EACH_PAIR(p, q, i, j)
-        if (glyph[i] && glyph[j] && ray_of[i] == ray_of[j] && after[i < j ? j : i] <= (i < j ? i : j)
-            && hud_touch(&box[i], &box[j]))
-            hud_join(run, i, j);
-    for (i = 0; i < n; i++)
-        hud_add(&runbox[hud_root(run, i)], &box[i]);
+    for (above = 0; above < 2; above++) {
+        EACH_PAIR(p, q, i, j)
+            if (glyph[i] && glyph[j] && ray_of[i] == ray_of[j] && after[i < j ? j : i] <= (i < j ? i : j)
+                && hud_touch(&box[i], &box[j])
+                && (above ? hud_edge(&runbox[row[i]], gw) == hud_edge(&runbox[row[j]], gw)
+                          : hud_level(&box[i], &box[j])))
+                hud_join(run, i, j);
+        for (i = 0; i < n; i++) {
+            row[i] = hud_root(run, i);
+            hud_add(&runbox[row[i]], &box[i]);
+        }
+    }
 }
 
 /* Split screen: whose half each piece lies in. Of both: what lies across the
@@ -291,7 +318,7 @@ void hud_halves(HudBox *box, int n, float gw)
         all[i] = on[i] = pic[i] = l[i] = r[i] = 0;
     }
     hud_sort(box, n, order);
-    hud_lines(box, n, order, 1, glyph, run, runbox);
+    hud_lines(box, n, order, gw, 1, glyph, run, runbox);
 #define ACROSS(b) ((b)->x0 < mid - 1.0f && (b)->x1 > mid + 1.0f)
     EACH_PAIR(p, q, i, j)
         if (glyph[i] != glyph[j] && hud_near(&box[i], &box[j], HUD_TOUCH_PX)) {
@@ -350,7 +377,7 @@ int hud_group(const HudBox *box, int n, float gw, HudBox *group, int *of)
     static unsigned char glyph[HUD_MAX_BOXES], centred[HUD_MAX_BOXES];
     int i, j, p, q, meet, ng = 0;
     hud_sort(box, n, order);
-    hud_lines(box, n, order, 0, glyph, run, runbox);
+    hud_lines(box, n, order, gw, 0, glyph, run, runbox);
     for (i = 0; i < n; i++) {
         centred[i] = (unsigned char)(glyph[i] && hud_across(&runbox[hud_root(run, i)], gw));
         parent[i] = i;
