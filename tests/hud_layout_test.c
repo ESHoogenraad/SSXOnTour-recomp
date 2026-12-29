@@ -405,6 +405,40 @@ int main(void)
         CHECK(placed[0] == -0.25f);
     }
 
+    /* The progress bar is two pieces, what is done and what is left, with the
+     * rider's marker and its rays between them. Near the end of an event what
+     * is left is as small as a letter, a word space from the clock; with it
+     * the rays and the goal's text went to the middle (Rail 300m, 18 m left). */
+    for (int x = 49; x <= 265 + 217; x++) {
+        int low = x > 265;      /* the second time with the text 2 pixels lower: no longer touching the bar */
+        /* the marker's, as in k_split_rays, from its centre */
+        static const HudBox ray[] = {{-21, -8, 8, 22}, {-29, -13, -1, 5}, {-24, -8, -20, -5}, {-6, 1, -27, -12},
+                                     {8, 21, -21, -7}, {11, 25, -3, 2}, {9, 22, 8, 21}, {-3, 3, 12, 27}};
+        HudBox b[N(k_nopopup) + N(ray)];
+        int at = low ? x - 217 : x, n = 0, i;
+        for (i = 0; i < N(k_nopopup); i++) {
+            b[n] = k_nopopup[i];
+            if (low && b[n].y0 >= 64 && b[n].y1 <= 82) { b[n].y0 += 2; b[n].y1 += 2; }
+            if (b[n].x0 == 63 && b[n].x1 == 265) b[n].x0 = (float)at;                    /* what is left */
+            if (b[n].x0 == 49 && b[n].x1 == 63) b[n].x1 = (float)at;                     /* what is done */
+            if (b[n].x0 == 56 && b[n].x1 == 84) {
+                b[n].x0 = at - 14.0f; b[n].x1 = at + 14.0f;
+                for (int k = 0; k < N(ray); k++) {
+                    b[++n] = ray[k];
+                    b[n].x0 += (float)at; b[n].x1 += (float)at; b[n].y0 += 51.0f; b[n].y1 += 51.0f;
+                }
+            }
+            n++;
+        }
+        layout(b, n);
+        for (i = 0; i < n; i++) {
+            float want = i < 1 || (i >= 3 && i < 6) || i >= n - 40 ? 0.0f : -0.25f;    /* boost meter, clock */
+            if (placed[i] != want)
+                fprintf(stderr, "bar at %d: box %.0f-%.0f x %.0f-%.0f went %+.2f\n", at, b[i].x0, b[i].x1, b[i].y0, b[i].y1, placed[i]);
+            CHECK(placed[i] == want);
+        }
+    }
+
     if (fails)
         fprintf(stderr, "%d check(s) failed\n", fails);
     return fails != 0;

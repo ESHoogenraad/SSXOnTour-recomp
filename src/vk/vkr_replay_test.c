@@ -2,7 +2,7 @@
  * again at t shows a moved draw at its place between the two frames, a flat
  * one (the moon) too, a draw without previous data where the frame has it, and
  * leaves the frame itself alone; drawing it again draw by draw (vkr_hf_blend)
- * gives the same pixels.
+ * gives the same pixels. And what a draw gets that samples the screen.
  * Exit code 77 = no Vulkan device (skipped). */
 #include <stdio.h>
 #include <stdlib.h>
@@ -167,6 +167,71 @@ static void share_target(VkrContext *c)
 
 static int near(float a, float b) { return a > b - 0.75f && a < b + 0.75f; }
 
+/* A picture over the guest rectangle at (0, y0), w x h. */
+static int picture(VkrContext *c, VkrTex *tex, float y0, float w, float h)
+{
+    static const uint32_t idx[6] = {0, 1, 2, 0, 2, 3};
+    VkrDrawState st;
+    VkrVertex v[4];
+    int i;
+    memset(&st, 0, sizeof st);
+    memset(v, 0, sizeof v);
+    st.depth_func = 0x207; st.write_mask = 0xF;
+    st.u.stage_program = 1;
+    st.u.tex_scale[0][0] = st.u.tex_scale[0][1] = 1.0f;
+    st.addr_u[0] = st.addr_v[0] = 3;
+    st.tex[0] = tex;
+    for (i = 0; i < 4; i++) {
+        v[i].pos[0] = i == 1 || i == 2 ? w : 0.0f;
+        v[i].pos[1] = y0 + (i >= 2 ? h : 0.0f);
+        v[i].tex[0][0] = i == 1 || i == 2 ? 1.0f : 0.0f;
+        v[i].tex[0][1] = i >= 2 ? 1.0f : 0.0f;
+        v[i].tex[0][3] = 1.0f;
+        v[i].d0[0] = v[i].d0[1] = v[i].d0[2] = v[i].d0[3] = 1.0f;
+    }
+    return tex && vkr_draw(c, v, 4, idx, 6, &st);
+}
+
+/* The boost blur samples the screen: it has what is drawn before it, not the
+ * HUD that comes after, nor anything of an earlier frame. */
+static void sample_screen(VkrContext *c)
+{
+    enum { KEY = 0x83300000 };
+    static Shot b, m;
+    VkrVertex scene[4], hud[4];
+    VkrTex *first, *second;
+    int i, red, blue;
+    flat(scene, 100, 40);
+    flat(hud, 400, 40);
+    for (i = 0; i < 4; i++) {
+        hud[i].d0[0] = 0.0f; hud[i].d0[2] = 1.0f;
+    }
+    vkr_hf_extra(c, 0, 1);
+    vkr_hf_capture(c, 1);
+    clear(c);
+    CHECK(draw_flat(c, scene));
+    CHECK(vkr_offscreen_use(c, KEY, 128, 128, 4.0f, ZM));
+    CHECK((first = vkr_screen_tex(c, 1)) != NULL);
+    CHECK(picture(c, first, 0.0f, 128.0f, 128.0f));
+    CHECK(vkr_screen_tex(c, 1) == first);                   /* nothing drawn since: the same one */
+    vkr_offscreen_done(c);
+    CHECK(draw_flat(c, hud));
+    CHECK(picture(c, vkr_offscreen_tex(c, KEY), 160.0f, 640.0f, 160.0f));
+    CHECK((second = vkr_screen_tex(c, 1)) != NULL && second != first);
+    CHECK(picture(c, second, 320.0f, 640.0f, 160.0f));      /* and one with the HUD */
+    CHECK(shot(c, &b));
+    CHECK(vkr_hf_pairs_begin(c));
+    CHECK(vkr_hf_replay(c, 0.5f));
+    CHECK(shot(c, &m));
+    red = 2; blue = 0;                                      /* BGRA */
+    CHECK(near(left(&b, red, 180), 100) && near(left(&b, blue, 60), 400));
+    CHECK(left(&b, blue, 180) < 0.0f);
+    CHECK(near(left(&b, red, 340), 100) && near(left(&b, blue, 340), 400));
+    CHECK(!memcmp(b.px, m.px, (size_t)b.w * b.h * 4));
+    vkr_hf_extra(c, 0, 0);
+    vkr_hf_capture(c, 0);
+}
+
 static void run(int msaa)
 {
     static Draw p, q, still;
@@ -244,6 +309,8 @@ static void run(int msaa)
     }
     for (k = 0; k < 3; k++)
         share_target(c);
+    for (k = 0; k < 3; k++)
+        sample_screen(c);
     /* as in the game: the images go to the window only, in slots of their own */
     vkr_want_full(c, 0);
     for (k = 0; k < 4; k++) {

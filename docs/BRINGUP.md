@@ -136,6 +136,15 @@ matching game files as empty (`tests/kernel_mods`). Verified.
   their pieces are known; a draw used to take the place of last frame's element. Text drawn after a panel goes with the panel, not with the line of text it
   starts beside. The tint of each half keeps its outer edge. (Boxes in
   `tests/hud_layout_test.c` from `RECOMP_HUD_TRACE=2` runs.)
+- Widescreen HUD, the progress bar: it is two pieces, what is done and what is left. From about 87% on what is left is
+  as small as a letter, a word space from the clock, so it counted as text of the clock and went to the middle with the
+  marker's rays and the goal's text (seen at the end of a 300 m rail mission). A piece end to end with a longer one of
+  the same height is now part of that bar, and text right under the bar goes with it: a short goal such as "Find 15"
+  stood by the clock for the first 60%.
+- The boost blur and the glow sample the surface the frame is drawn into, before the HUD is drawn. Guest memory only
+  gets finished frames, so they had an earlier frame with its HUD: score, place and boost meter were smeared while
+  boosting. A draw that samples that surface now gets the picture so far (`vkr_screen_tex`); `RECOMP_SCREEN_TEX=0` gives the
+  old behaviour.
 
 ## Tools that found these
 

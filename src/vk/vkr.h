@@ -88,6 +88,8 @@ int vkr_has_bc7(VkrContext *c);
 int     vkr_offscreen_use(VkrContext *c, uint32_t key, uint32_t w, uint32_t h, float scale, float zmax);
 void    vkr_offscreen_done(VkrContext *c);
 VkrTex *vkr_offscreen_tex(VkrContext *c, uint32_t key);
+/* The main target as it is now, to sample; opaque: its alpha reads as 1. */
+VkrTex *vkr_screen_tex(VkrContext *c, int opaque);
 /* What tells a texture from others from frame to frame: an offscreen target's
  * stays the same while its image changes (off_renew). */
 uint64_t vkr_tex_id(const VkrTex *t);

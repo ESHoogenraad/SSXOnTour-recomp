@@ -15178,10 +15178,10 @@ index 0000000..949d35b
 +}
 diff --git i/src/video/gpu_present.c w/src/video/gpu_present.c
 new file mode 100644
-index 0000000..d4bdc06
+index 0000000..0d4f84d
 --- /dev/null
 +++ w/src/video/gpu_present.c
-@@ -0,0 +1,790 @@
+@@ -0,0 +1,792 @@
 +/*
 + * D3D11 presentation for the framebuffer window (ROADMAP Phase 2.1).
 + *
@@ -15731,8 +15731,10 @@ index 0000000..d4bdc06
 +    ID3D11DeviceContext_PSSetSamplers(s_ctx, 0, 1, &s_samp);
 +    ID3D11DeviceContext_Draw(s_ctx, 3, 0);
 +    if (s_ovl_px && s_ovl_w && s_ovl_h) {
-+        /* The overlay box, at its place in the frame, scaled as the frame is. */
-+        if (s_ovl_w > s_ovl_cap_w || s_ovl_h > s_ovl_cap_h) {
++        /* The overlay box, at its place in the frame, scaled as the frame is.
++         * The whole texture is drawn, so it is as big as the box: in a bigger
++         * one the end of a longer text stayed behind this one. */
++        if (s_ovl_w != s_ovl_cap_w || s_ovl_h != s_ovl_cap_h) {
 +            D3D11_TEXTURE2D_DESC td;
 +            if (s_ovl_srv) { ID3D11ShaderResourceView_Release(s_ovl_srv); s_ovl_srv = NULL; }
 +            if (s_ovl_tex) { ID3D11Texture2D_Release(s_ovl_tex); s_ovl_tex = NULL; }
