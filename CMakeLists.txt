@@ -268,6 +268,7 @@ else()
     add_test(NAME stream_end_test COMMAND stream_end_test)
     # Which HUD pieces move to the screen edges in widescreen (tests/hud_layout_test.c).
     add_executable(hud_layout_test tests/hud_layout_test.c src/vk/vkr_hud.c)
+    target_link_libraries(hud_layout_test PRIVATE m)
     add_test(NAME hud_layout_test COMMAND hud_layout_test)
     # Offscreen GPU targets make room for new ones (tests/vkr_offscreen_test.c; needs a GPU).
     if(SSX3_VULKAN)

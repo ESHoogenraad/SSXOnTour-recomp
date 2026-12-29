@@ -113,6 +113,13 @@ matching game files as empty (`tests/kernel_mods`). Verified.
   clock included. Text across the centre line is now a centred element that joins only a piece holding it whole
   (`src/vk/vkr_hud.c`, `tests/hud_layout_test.c`). Seen with `RECOMP_HUD_TRACE=1`; headless runs need
   `RECOMP_WIDESCREEN=1`, since `auto` follows the 640x480 dummy window to 4:3.
+- Widescreen HUD, a prompt and split screen: "MOVE & HOLD!" lost the ring of its stick to the left edge in 24 of 71
+  frames, and in split screen "2ND" came within a pixel of player 2's boost meter and took both meters and the
+  divider to the right. A small picture that touches a line of text across the centre now belongs to it, each player's
+  elements are placed in their own half, and the 2D draws wait until something else is drawn or the frame ends, so that
+  their pieces are known; a draw used to take the place of last frame's element. Text drawn after a panel goes with the panel, not with the line of text it
+  starts beside. The tint of each half keeps its outer edge. (Boxes in
+  `tests/hud_layout_test.c` from `RECOMP_HUD_TRACE=2` runs.)
 
 ## Tools that found these
 
