@@ -62,6 +62,7 @@ static void stats_tick(void)
 #include "vkr_hdtex.h"
 #include "../live_settings.h"
 #include "../log.h"
+#include "../sprite_tag.h"
 
 extern ptrdiff_t xbox_GetMemoryOffset(void);
 extern void *xbox_GuestToHost(uint32_t va);   /* any mapped guest range (also the web build) */
@@ -1739,8 +1740,33 @@ static float vsh_first_w(const float *in, const Nv2aVshProgram *p, float *z)
     return o.pos[3];
 }
 
+/* A flat sprite of the world, the moon: the game side (ssxot_overrides.c)
+ * placed it for the wide frame and added SPRITE_TAG to x. Takes the tag off
+ * into a copy; NULL if the draw has none. */
+static const Nv2aVshOutput *world_sprite(const Nv2aVshOutput *v, uint32_t n)
+{
+    static Nv2aVshOutput *buf;
+    static uint32_t cap;
+    uint32_t i;
+    if (!n || v[0].pos[3] != 1.0f || v[0].pos[0] < SPRITE_TAG * 0.5f)
+        return NULL;
+    if (n > cap) {
+        Nv2aVshOutput *p = (Nv2aVshOutput *)realloc(buf, n * sizeof *buf);
+        if (!p)
+            return NULL;
+        buf = p;
+        cap = n;
+    }
+    memcpy(buf, v, n * sizeof *buf);
+    for (i = 0; i < n; i++)
+        if (buf[i].pos[0] >= SPRITE_TAG * 0.5f)
+            buf[i].pos[0] -= SPRITE_TAG;
+    return buf;
+}
+
 static int be_draw(const Nv2aTarget *t, uint32_t prim, const Nv2aVshOutput *v, uint32_t n)
 {
+    const Nv2aVshOutput *sprite = world_sprite(v, n);
     uint32_t *idx, k = 0, topo;
     int offscreen;
 
@@ -1756,6 +1782,8 @@ static int be_draw(const Nv2aTarget *t, uint32_t prim, const Nv2aVshOutput *v, u
             skip_rt = getenv("RECOMP_VKR_SKIP_RT") != NULL;
         return skip_rt && t->swizzled;
     }
+    if (sprite)
+        v = sprite;
     if (!(idx = build_idx(prim, n, &k, &topo)))
         return 0;
     if (!k)
@@ -1767,7 +1795,7 @@ static int be_draw(const Nv2aTarget *t, uint32_t prim, const Nv2aVshOutput *v, u
         memset(&st, 0, sizeof st);
         fill_state(t, &st);
         st.topology = topo;
-        st.hud_shift = offscreen ? 0.0f : hud_shift(v, n);
+        st.hud_shift = offscreen || sprite ? 0.0f : hud_shift(v, n);
         if (s_gl_on < 0) s_gl_on = getenv("RECOMP_GLITCH_CATCH") != NULL;
         if (s_gl_on) gl_record(prim, n, v, offscreen, 0);
         {
@@ -1808,8 +1836,8 @@ static int be_draw(const Nv2aTarget *t, uint32_t prim, const Nv2aVshOutput *v, u
                 if (v[q].pos[0] < mn) mn = v[q].pos[0];
                 if (v[q].pos[0] > mx) mx = v[q].pos[0];
             }
-            st.keep_edges = mx - mn > gw * 0.9f;
-            st.clip2d = !offscreen && !st.keep_edges && n && v[0].pos[3] == 1.0f && ssx3_WidescreenNow();
+            st.keep_edges = !sprite && mx - mn > gw * 0.9f;
+            st.clip2d = !offscreen && !sprite && !st.keep_edges && n && v[0].pos[3] == 1.0f && ssx3_WidescreenNow();
         }
         double t2;
         bind_textures(&st);
@@ -1905,8 +1933,9 @@ static int be_draw_vsh(const Nv2aTarget *t, uint32_t prim, const float *in, uint
      * where the draw lands on screen and can anchor it (hud_shift). Which
      * draws are 2D: vertex 0 run on the CPU, w == 1. (A size limit decided
      * it before -- a text batch that grew past it went back to the middle
-     * for a frame: the HUD jumped between the edge and the 4:3 middle.) */
-    if (!offscreen && hud_edges_on() && draw_is_2d(in, p))
+     * for a frame: the HUD jumped between the edge and the 4:3 middle.)
+     * With the HUD layout off too: be_draw also places the moon. */
+    if (!offscreen && ssx3_WidescreenNow() && draw_is_2d(in, p))
         return 0;
     if (!(idx = build_idx(prim, n, &k, &topo)))
         return 0;
@@ -1918,7 +1947,7 @@ static int be_draw_vsh(const Nv2aTarget *t, uint32_t prim, const float *in, uint
         memset(&st, 0, sizeof st);
         fill_state(t, &st);
         st.topology = topo;
-        st.keep_edges = 1;              /* 2D here only with the HUD layout off */
+        st.keep_edges = 1;              /* no 2D here with a wide frame */
         if (s_gl_on < 0) s_gl_on = getenv("RECOMP_GLITCH_CATCH") != NULL;
         if (s_gl_on) gl_record(prim, n, NULL, offscreen, 1);
         bind_textures(&st);

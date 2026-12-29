@@ -72,8 +72,26 @@ matching game files as empty (`tests/kernel_mods`). Verified.
   a trace override in a headless race, then paused frames with each projection in turn left at 4:3.
 - `src/ssxot_overrides.c` widens a 4:3 aspect to the target's when `RECOMP_WIDESCREEN` is on and the game is in
   an event (`src/game_hooks.c`). Menus stay 4:3 with side bars. Verified in headless races at 16:9 and at 4:3
-  (`RECOMP_WIDESCREEN=0` matches the previous build). Not checked: objects appearing at the wider edges (the game
-  culls for 4:3).
+  (`RECOMP_WIDESCREEN=0` matches the previous build). The software renderer (`RECOMP_GPU=sw`) stays 4:3 in events too:
+  its picture is 640x480 at any window shape. In split screen each half has a 2:3 camera, which is widened in the same
+  way; left at 2:3, the picture was a third too wide at 16:9.
+- Culling follows the widened camera by itself. Every world caller of the box test `sub_001D84F0` passes the race
+  camera's matrix: aspect 1.778 at 16:9, 2.389 at 43:18, 3.556 at 32:9, 1.333 at 4:3 (`RECOMP_CULL_TRACE=1`, Quick
+  Play > Hot Dam > 4 Jump). Consecutive frames at 16:9 and 43:18 show trees, towers and the mountain backdrop
+  sliding over the left and right edges, none appearing inside. No stored "horizontal factor" like SSX 3's was
+  found in this path: `sub_000DDEF0` passes a constant 1.0 to both `sub_001E4930` calls.
+- The moon is a flat sprite (`sub_00172FF0`, glints `sub_00172980`; projected in `sub_0016BBD0`), so the HUD layout
+  squeezed it and moved it by thirds of the screen, and the game hid it when its centre left the screen
+  (`sub_001D8330`, called to `0x0016BD3B`). In widescreen its sprites now carry `SPRITE_TAG` in x, `be_draw` leaves
+  tagged sprites where they are, and the point test has a margin. The flat layer is 720x560 units on the 640x480
+  screen (`sub_001E4B30`), so on the Xbox the moon is nearer to the middle than its place in the sky, by a ninth
+  sideways and a seventh up or down; widescreen takes that out, 4:3 is left as it was.
+- Visible lists: `sub_000CF6A0`, `sub_000C6D50` and the functions after it append to fixed arrays in one block
+  (capacities in `ssxot_overrides.c`, worked out from the offsets); only the list at +0x8F80 is checked by the
+  game. Overflowing them crashed a test that kept every box. The wrappers drop what does not fit and say so once
+  (`[LISTS]`); `RECOMP_CULL_TRACE=1` logs the peaks.
+- GPU visibility tests (`sub_001EC060` queues, `sub_001D48F0` reads) always answer 0 pixels with the Vulkan
+  renderer, read in the code, so lamp halos that ask for one probably stay hidden. Not fixed, at any aspect.
 - Game state, found by diffing `.data` snapshots labelled by screenshot (`tools/snap_data.py`) and then reading
   the code that writes the words. Observed in headless runs (front end, loading, briefing, countdown, racing,
   pause, quit dialog, quit to the map):

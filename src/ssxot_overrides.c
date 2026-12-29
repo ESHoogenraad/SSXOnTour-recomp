@@ -11,6 +11,7 @@
  */
 #include "gfx_menu.h"
 #include "log.h"
+#include "sprite_tag.h"
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -330,7 +331,7 @@ void sub_00226C8E(void)
  * the title or menus. In game (game_hooks.c) with a target wider than 4:3, a
  * 4:3 camera gets the target's aspect: same vertical view, more on the sides,
  * which the renderer then shows unsqueezed (SSX3-recomp does this at its
- * sub_0024EA13).
+ * sub_0024EA13). So does a 2:3 camera, which is one half of a split screen.
  */
 extern void sub_002D5733_gen(void);
 extern int ssx3_WidescreenNow(void);
@@ -340,10 +341,293 @@ void sub_002D5733(void)
     uint32_t a = MEM32(g_esp + 12);
     float aspect;
     memcpy(&aspect, &a, sizeof aspect);
-    if (ssx3_WidescreenNow() && fabsf(aspect - 4.0f / 3.0f) < 0.01f) {
+    if (ssx3_WidescreenNow() && (fabsf(aspect - 4.0f / 3.0f) < 0.01f || fabsf(aspect - 2.0f / 3.0f) < 0.01f)) {
         aspect *= ssx3_Aspect() * 0.75f;
         memcpy(&a, &aspect, sizeof a);
         ST32(g_esp + 12, a);
     }
     sub_002D5733_gen();
+}
+
+/*
+ * The renderer's box test, sub_001D84F0(min, max, matrix): eight corners in
+ * clip space, 1 = outside, 2 = crosses an edge, 0 = inside. Everything that
+ * hides scenery outside the view asks it, with the race camera's matrix, so it
+ * follows the widened camera by itself.
+ *
+ * RECOMP_CULL_TRACE=1 logs once a second, per caller, the boxes asked, the
+ * boxes rejected and the aspect ratio of the matrix it was given (the length
+ * of its y column over its x column).
+ */
+extern void sub_001D84F0_gen(void);
+static int cull_trace(void)
+{
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("RECOMP_CULL_TRACE");
+        on = e && atoi(e);
+    }
+    return on;
+}
+
+void sub_001D84F0(void)
+{
+    static struct { uint32_t ret; unsigned n, out; float aspect; } c[32];
+    static DWORD last;
+    uint32_t ret, mat;
+    int i;
+    if (!cull_trace()) {
+        sub_001D84F0_gen();
+        return;
+    }
+    ret = MEM32(g_esp);
+    mat = MEM32(g_esp + 12);
+    for (i = 0; i < 32 && c[i].ret && c[i].ret != ret; i++) {}
+    if (i < 32) {
+        float x = 0, y = 0;
+        int r;
+        for (r = 0; r < 3; r++) {
+            x += MEMF(mat + 16 * r) * MEMF(mat + 16 * r);
+            y += MEMF(mat + 16 * r + 4) * MEMF(mat + 16 * r + 4);
+        }
+        c[i].ret = ret;
+        c[i].aspect = x > 0 ? sqrtf(y / x) : 0;
+        c[i].n++;
+    }
+    sub_001D84F0_gen();
+    if (i < 32 && g_eax == 1)
+        c[i].out++;
+    if (GetTickCount() - last >= 1000) {
+        last = GetTickCount();
+        for (i = 0; i < 32 && c[i].ret; i++) {
+            if (c[i].n)
+                fprintf(stderr, "[CULL] from %08X: %u boxes, %u outside, matrix aspect %.3f\n",
+                        c[i].ret, c[i].n, c[i].out, c[i].aspect);
+            c[i].n = c[i].out = 0;
+        }
+    }
+}
+
+/*
+ * Widescreen: sprites that belong to a place in the world but are drawn flat.
+ *
+ * The moon (sub_00172FF0, with its chain of glints in sub_00172980) projects a
+ * point of the sky to the 640x480 screen and draws a flat sprite there. The
+ * projection already has the wide view, but the renderer takes every flat draw
+ * (w == 1) for HUD: it narrows it to 4:3 and moves it to the left, middle or
+ * right by thirds of the screen, so the moon slid over the sky and jumped.
+ *
+ * SPRITE_TAG added to x tells the renderer (be_draw in vk/vkr_backend.c) that
+ * this sprite is already placed for the wide frame. x is also moved out from
+ * the centre by as much as the renderer's narrowing takes it back in, which
+ * leaves the centre where the game put it and the sprite its right shape.
+ *
+ * The game draws this flat layer with a safe-area margin (sub_001E4B30: 720x560
+ * units on the 640x480 screen), so on the Xbox the moon was nearer to the
+ * middle than its place in the sky, by a ninth sideways and a seventh up or
+ * down, and drifted when the camera turned. FLAT_X/Y take that out, in
+ * widescreen only; it grows with the width of the view.
+ */
+#define FLAT_X (720.0f / 640.0f)
+#define FLAT_Y (560.0f / 480.0f)
+extern void sub_001E3C70_gen(void);
+void sub_001E3C70(void)
+{
+    uint32_t ret = MEM32(g_esp), pos = MEM32(g_esp + 4), old, oldy, v;
+    float x, y;
+    if (ret < VA(0x00172980) || ret >= VA(0x001732D0) || !ssx3_WidescreenNow()) {
+        sub_001E3C70_gen();
+        return;
+    }
+    old = MEM32(pos);
+    oldy = MEM32(pos + 4);
+    x = 320.0f + ((MEMF(pos) - 320.0f) * ssx3_Aspect() * 0.75f + SPRITE_TAG) * FLAT_X;
+    y = 240.0f + (MEMF(pos + 4) - 240.0f) * FLAT_Y;
+    memcpy(&v, &x, sizeof v);
+    ST32(pos, v);
+    memcpy(&v, &y, sizeof v);
+    ST32(pos + 4, v);
+    sub_001E3C70_gen();
+    ST32(pos, old);
+    ST32(pos + 4, oldy);
+}
+
+/*
+ * The point test (bits 0-2 / 3-5: outside on the low / high side of x, y, z).
+ * The moon asks it about its centre only, so it vanished whole as soon as its
+ * centre left the screen. For that caller a centre within MOON_MARGIN of the
+ * screen counts as inside (widescreen only: 4:3 stays as on the Xbox); the
+ * sprite is about 110 units wide.
+ */
+#define MOON_MARGIN 100.0f
+extern void sub_001D8330_gen(void);
+extern void sub_001D83B0(void);
+void sub_001D8330(void)
+{
+    uint32_t ret = MEM32(g_esp), point = MEM32(g_esp + 4), self = g_ecx, esp = g_esp, out;
+    sub_001D8330_gen();
+    if (ret != VA(0x0016BD3B) || !g_eax || (g_eax & 0x24u) || !ssx3_WidescreenNow())
+        return;                                         /* inside, or behind / too far */
+    {
+        uint32_t eax = g_eax, after = g_esp;
+        float x, y, w;
+        g_esp = (esp - 0x40u) & ~15u;
+        out = g_esp;
+        PUSH32(g_esp, point);
+        PUSH32(g_esp, out);
+        PUSH32(g_esp, VA(0x0016BD3B));
+        g_ecx = self;
+        sub_001D83B0();
+        x = MEMF(out);
+        y = MEMF(out + 4);
+        w = MEMF(out + 12);
+        g_esp = after;
+        g_eax = w > 0 && x > -MOON_MARGIN && x < 640.0f + MOON_MARGIN && y > -MOON_MARGIN && y < 480.0f + MOON_MARGIN
+              ? 0 : eax;
+    }
+}
+
+/*
+ * The visible lists. Each frame the game appends what it will draw to fixed
+ * arrays in one block, count first, and checks the size of only one of them.
+ * A wider view puts more in them; past the end an entry overwrites the next
+ * list's count. These wrappers drop what does not fit, and
+ * RECOMP_CULL_TRACE=1 logs how full the lists have been.
+ */
+static struct { uint32_t off; unsigned cap, peak, dropped; } s_lists[] = {
+    {0x0054, 0x400, 0, 0}, {0x2058, 0x280, 0, 0},                       /* terrain: whole, clipped */
+    {0x345C, 0x800, 0, 0}, {0x5460, 0x400, 0, 0},
+    {0x6468, 0x800, 0, 0}, {0x846C, 0x200, 0, 0},
+    {0x8C74, 0x080, 0, 0}, {0x8E7C, 0x040, 0, 0},
+};
+
+static int lists_have_room(uint32_t block, int first, int count, unsigned adding)
+{
+    int i, ok = 1;
+    for (i = first; i < first + count; i++) {
+        unsigned n = MEM32(block + s_lists[i].off) + adding;
+        if (n > s_lists[i].cap) {
+            if (!s_lists[i].dropped++)
+                fprintf(stderr, "[LISTS] visible list +%04X is full (%u entries): the rest is not drawn\n",
+                        s_lists[i].off, s_lists[i].cap);
+            ok = 0;
+        } else if (n > s_lists[i].peak) {
+            s_lists[i].peak = n;
+        }
+    }
+    if (cull_trace()) {
+        static DWORD last;
+        DWORD now = GetTickCount();
+        if (now - last >= 2000) {
+            last = now;
+            fprintf(stderr, "[LISTS] peak");
+            for (i = 0; i < (int)(sizeof s_lists / sizeof s_lists[0]); i++)
+                fprintf(stderr, " %u/%u", s_lists[i].peak, s_lists[i].cap);
+            fprintf(stderr, "\n");
+        }
+    }
+    return ok;
+}
+
+/* The writers that add every object of (cells, count), each cell's chain at
+ * +off, next pointer first: count is cut to the cells that surely fit. 0 when
+ * not even the first does. */
+static int cells_that_fit(int list, uint32_t off)
+{
+    uint32_t cells = MEM32(g_esp + 4);
+    int i, count = (int)MEM32(g_esp + 8);
+    unsigned n = 0;
+    for (i = 0; i < count; i++) {
+        uint32_t node = MEM32(MEM32(cells + 8 * i) + off);
+        unsigned k = n;
+        for (; node && k < 0x1000u; node = MEM32(node))
+            k += (MEM32(node + 8) & 7u) == 7u;          /* the game's own test: loaded and shown */
+        if (!lists_have_room(g_ecx, list, 1, k))
+            break;
+        n = k;
+    }
+    if (i < count)
+        ST32(g_esp + 8, (uint32_t)i);
+    return i || count <= 0;
+}
+
+extern void sub_000CF6A0_gen(void);
+void sub_000CF6A0(void)
+{
+    if (lists_have_room(MEM32(g_ecx), 0, 2, 1))
+        sub_000CF6A0_gen();
+    else
+        g_esp += 12;
+}
+
+extern void sub_000C6D50_gen(void);
+void sub_000C6D50(void)
+{
+    if (lists_have_room(g_ecx, 2, 2, 1))
+        sub_000C6D50_gen();
+    else
+        g_esp += 12;
+}
+
+extern void sub_000C6E70_gen(void);
+void sub_000C6E70(void)
+{
+    if (lists_have_room(g_ecx, 2, 1, 1))
+        sub_000C6E70_gen();
+    else
+        g_esp += 12;
+}
+
+extern void sub_000C6EC0_gen(void);
+void sub_000C6EC0(void)
+{
+    if (lists_have_room(g_ecx, 4, 2, 1))
+        sub_000C6EC0_gen();
+    else
+        g_esp += 12;
+}
+
+extern void sub_000C7010_gen(void);
+void sub_000C7010(void)
+{
+    if (lists_have_room(g_ecx, 6, 2, 1))
+        sub_000C7010_gen();
+    else
+        g_esp += 12;
+}
+
+extern void sub_000C7110_gen(void);
+void sub_000C7110(void)
+{
+    if (lists_have_room(g_ecx, 6, 1, 1))
+        sub_000C7110_gen();
+    else
+        g_esp += 12;
+}
+
+extern void sub_000C72A0_gen(void);
+void sub_000C72A0(void)
+{
+    if (cells_that_fit(2, 0x20))
+        sub_000C72A0_gen();
+    else
+        g_esp += 12;
+}
+
+extern void sub_000C7320_gen(void);
+void sub_000C7320(void)
+{
+    if (cells_that_fit(4, 0x24))
+        sub_000C7320_gen();
+    else
+        g_esp += 12;
+}
+
+extern void sub_000C7380_gen(void);
+void sub_000C7380(void)
+{
+    if (cells_that_fit(6, 0x28))
+        sub_000C7380_gen();
+    else
+        g_esp += 12;
 }
