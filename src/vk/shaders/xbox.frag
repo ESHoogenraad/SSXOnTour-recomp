@@ -198,8 +198,10 @@ vec4 unpack_argb(uint c)
                 float(c >> 24)) / 255.0;
 }
 
-/* One stage's contribution by its SHADER_STAGE_PROGRAM mode (psh.c). */
-vec4 stage_fetch(int st, vec4 c, out bool kill)
+/* One stage's contribution by its SHADER_STAGE_PROGRAM mode (psh.c); src =
+ * what stage 0 gave, which the dependent lookups of On Tour take as their
+ * coordinates. */
+vec4 stage_fetch(int st, vec4 c, vec4 src, out bool kill)
 {
     uint mode = (stage_program() >> (uint(st) * 5u)) & 31u;
     float q = c.w != 0.0 ? c.w : 1.0;
@@ -234,6 +236,15 @@ vec4 stage_fetch(int st, vec4 c, out bool kill)
     }
     if (mode == 4u)
         return clamp(c, 0.0, 1.0);
+    if (mode == 15u || mode == 16u) {
+        /* DEPENDENT_AR, DEPENDENT_GB: a table looked up with two channels of
+         * another texel (the colour correction of a monster trick and of a
+         * postcard). At the middle of the entry of 256, or white would wrap
+         * round to the first one; no mips, or the picture's detail would
+         * pick an average of the table. */
+        vec2 at = mode == 15u ? src.ar : src.gb;
+        return textureLod(tex[st], (at * 255.0 + 0.5) / 256.0, 0.0);
+    }
     return vec4(0.0);
 }
 
@@ -305,10 +316,10 @@ void main()
     } else {
         vec4 t[4];
         bool kill;
-        t[0] = stage_fetch(0, v_tex0, kill);
-        t[1] = stage_fetch(1, v_tex1, kill);
-        t[2] = stage_fetch(2, v_tex2, kill);
-        t[3] = stage_fetch(3, (pc.point_sprite & 1u) != 0u ? vec4(gl_PointCoord, 1.0, 1.0) : v_tex3, kill);
+        t[0] = stage_fetch(0, v_tex0, vec4(0.0), kill);
+        t[1] = stage_fetch(1, v_tex1, t[0], kill);
+        t[2] = stage_fetch(2, v_tex2, t[0], kill);
+        t[3] = stage_fetch(3, (pc.point_sprite & 1u) != 0u ? vec4(gl_PointCoord, 1.0, 1.0) : v_tex3, t[0], kill);
 
         for (int i = 0; i < 16; i++)
             R[i] = vec4(0.0);

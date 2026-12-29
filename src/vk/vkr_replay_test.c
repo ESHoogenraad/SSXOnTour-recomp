@@ -198,10 +198,12 @@ static void sample_screen(VkrContext *c)
 {
     enum { KEY = 0x83300000 };
     static Shot b, m;
-    VkrVertex scene[4], hud[4];
+    VkrVertex scene[4], before[4], hud[4];
     VkrTex *first, *second;
+    uint32_t at;
     int i, red, blue;
     flat(scene, 100, 40);
+    flat(before, 60, 40);
     flat(hud, 400, 40);
     for (i = 0; i < 4; i++) {
         hud[i].d0[0] = 0.0f; hud[i].d0[2] = 1.0f;
@@ -210,6 +212,7 @@ static void sample_screen(VkrContext *c)
     vkr_hf_capture(c, 1);
     clear(c);
     CHECK(draw_flat(c, scene));
+    at = vkr_hf_last_flat(c);
     CHECK(vkr_offscreen_use(c, KEY, 128, 128, 4.0f, ZM));
     CHECK((first = vkr_screen_tex(c, 1)) != NULL);
     CHECK(picture(c, first, 0.0f, 128.0f, 128.0f));
@@ -228,6 +231,13 @@ static void sample_screen(VkrContext *c)
     CHECK(left(&b, blue, 180) < 0.0f);
     CHECK(near(left(&b, red, 340), 100) && near(left(&b, blue, 340), 400));
     CHECK(!memcmp(b.px, m.px, (size_t)b.w * b.h * 4));
+    /* An image between, with the scene on its way: a picture put back on the
+     * screen itself is of that image, the blur's is the frame's. */
+    CHECK(vkr_hf_prev_flat(c, at, scene, before, 4));
+    CHECK(vkr_hf_replay(c, 0.5f));
+    CHECK(shot(c, &m));
+    CHECK(near(left(&m, red, 60), 80) && near(left(&m, red, 180), 100));
+    CHECK(near(left(&m, red, 340), 80) && near(left(&m, blue, 340), 400));
     vkr_hf_extra(c, 0, 0);
     vkr_hf_capture(c, 0);
 }
