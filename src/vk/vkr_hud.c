@@ -352,6 +352,15 @@ static int hud_under(const HudBox *text, const HudBox *bar, float gw)
         && text->y0 >= bar->y1 && text->y0 <= bar->y1 + 2.0f * HUD_TOUCH_PX;
 }
 
+/* Side by side, a little further apart than touching: with a full boost meter
+ * the stick of "MOVE & HOLD!", its text and the meter shake, each on its own,
+ * and the stick went to the edge for a frame when it touched neither. */
+static int hud_next_to(const HudBox *a, const HudBox *b)
+{
+    float gap = a->x0 > b->x1 ? a->x0 - b->x1 : b->x0 - a->x1;
+    return a->half == b->half && a->layer == b->layer && a->y0 < b->y1 && a->y1 > b->y0 && gap <= 3.0f * HUD_TOUCH_PX;
+}
+
 /* The pieces joined into elements (union-find over touching boxes), each with
  * its union box.
  *
@@ -410,7 +419,8 @@ int hud_group(const HudBox *box, int n, float gw, HudBox *group, int *of)
         held[i] = hud_root(parent, i);
     EACH_PAIR(p, q, i, j) {
         int c = centred[i] ? i : j, o = centred[i] ? j : i;
-        if (centred[i] != centred[j] && held[i] != held[j] && hud_touch(&box[i], &box[j])
+        if (centred[i] != centred[j] && held[i] != held[j]
+            && (hud_touch(&box[i], &box[j]) || hud_next_to(&box[i], &box[j]))
             && hud_width(&wide[held[o]]) <= 0.5f * hud_width(&runbox[hud_root(run, c)]))
             hud_join(parent, c, o);
     }
