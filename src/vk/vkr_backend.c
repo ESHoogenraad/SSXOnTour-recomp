@@ -372,6 +372,8 @@ static int is_front(uint32_t off)
     return s_nfront == 0;
 }
 
+static uint32_t s_main_off;             /* the surface the frame is being drawn into (is_main) */
+
 /* Render targets the title draws (swizzled: the shadow maps), see note_rt. */
 static uint32_t s_rt[16];
 static int s_nrt;
@@ -437,6 +439,7 @@ static int is_main(const Nv2aTarget *t)
         fprintf(stderr, "[VKR] target %ux%u zmax %X\n", s_w, s_h, s_zmax);
     }
     vkr_set_scissor(s_vk, t->x, t->y, t->width, t->height);
+    s_main_off = t->color_offset;
     return 1;
 }
 
@@ -591,6 +594,23 @@ static int is_rt(uint32_t off)
 
 static void hud_draw_held(void);
 
+/* The surface the frame is being drawn into, sampled by a draw (the boost
+ * blur and the glow): the picture so far. Guest memory only gets finished
+ * frames, so it had the HUD of an earlier one there, and the blur smeared the
+ * score and the boost meter. RECOMP_SCREEN_TEX=0: guest memory, as before. */
+static VkrTex *screen_tex(const Nv2aTexInfo *ti)
+{
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("RECOMP_SCREEN_TEX");
+        on = !(e && e[0] == '0');
+    }
+    if (!on || ti->cube || ti->normalised || !s_main_off || ti->offset != s_main_off || !s_w || !s_h)
+        return NULL;
+    hud_draw_held();                    /* 2D draws that wait are in it */
+    return vkr_screen_tex(s_vk, ti->format == 0x1E);    /* X8R8G8B8 */
+}
+
 /* Bind the texture stages the combiners use. */
 static void bind_textures(VkrDrawState *st)
 {
@@ -629,6 +649,7 @@ static void bind_textures(VkrDrawState *st)
     for (k = 0; k < 4; k++) {
         Nv2aTexInfo ti;
         VkrTex *tex;
+        int screen;
         double t0 = s_stats ? now_ms() : 0;
         if (!((st->u.stage_program >> (k * 5)) & 0x1F))
             continue;
@@ -637,6 +658,7 @@ static void bind_textures(VkrDrawState *st)
         /* A render target drawn on the GPU (shadow maps): its image, not
          * guest memory (which nothing writes any more). */
         tex = !ti.cube ? vkr_offscreen_tex(s_vk, ti.offset) : NULL;
+        screen = !tex && (tex = screen_tex(&ti)) != NULL;
         if (!tex)
             tex = vkr_tex_find(s_vk, ti.hash);
         if (s_stats) s_t[1] += now_ms() - t0;
@@ -688,8 +710,8 @@ static void bind_textures(VkrDrawState *st)
         st->addr_u[k] = ti.cube ? 3 : ti.addr_u;       /* a cube's faces are clamped */
         st->addr_v[k] = ti.cube ? 3 : ti.addr_v;
         st->linear[k] = ti.linear_filter;
-        st->u.tex_scale[k][0] = ti.normalised ? 1.0f : 1.0f / (float)ti.width;
-        st->u.tex_scale[k][1] = ti.normalised ? 1.0f : 1.0f / (float)ti.height;
+        st->u.tex_scale[k][0] = ti.normalised ? 1.0f : 1.0f / (float)(screen ? s_w : ti.width);
+        st->u.tex_scale[k][1] = ti.normalised ? 1.0f : 1.0f / (float)(screen ? s_h : ti.height);
         /* z: 1 = cube map, -1 = alpha on the PS2 scale (an HD replacement) */
         st->u.tex_scale[k][2] = ti.cube ? 1.0f
                               : (vkr_tex_flags(tex) & VKR_TEX_ALPHA2) ? -1.0f : 0.0f;

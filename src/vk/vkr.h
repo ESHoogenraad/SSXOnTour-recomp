@@ -88,6 +88,8 @@ int vkr_has_bc7(VkrContext *c);
 int     vkr_offscreen_use(VkrContext *c, uint32_t key, uint32_t w, uint32_t h, float scale, float zmax);
 void    vkr_offscreen_done(VkrContext *c);
 VkrTex *vkr_offscreen_tex(VkrContext *c, uint32_t key);
+/* The main target as it is now, to sample; opaque: its alpha reads as 1. */
+VkrTex *vkr_screen_tex(VkrContext *c, int opaque);
 int     vkr_offscreen_size(VkrContext *c, uint32_t key, uint32_t *w, uint32_t *h);
 /* BC7 with mips (levels back to back, as in a DDS); NULL if not possible now. */
 #define VKR_TEX_ALPHA2 1u                /* alpha on the PS2 scale: x2 when sampled */
