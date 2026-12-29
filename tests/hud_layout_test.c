@@ -491,6 +491,25 @@ int main(void)
         }
     }
 
+    /* The prompt's stick, its text and the boost meter shake, each on its own,
+     * with a full meter: apart for a frame, the stick stays by its text. */
+    {
+        static const HudBox b[] = {
+            {176, 202, 345, 371}, {170, 180, 368, 380}, {162, 175, 360, 368}, {160, 176, 341, 353}, {176, 186, 332, 345},
+            {192, 202, 330, 345}, {201, 217, 343, 353}, {204, 217, 360, 368}, {197, 207, 370, 385}, {187, 194, 373, 385},
+            {379, 391, 292, 310}, {367, 384, 295, 315}, {356, 371, 299, 319}, {343, 361, 301, 323}, {331, 348, 307, 328},
+            {318, 336, 311, 332}, {308, 324, 316, 336}, {297, 314, 320, 340}, {280, 297, 325, 346}, {268, 285, 329, 351},
+            {250, 268, 335, 356}, {236, 254, 340, 361}, {225, 242, 345, 366}, {178, 199, 328, 347}, {181, 196, 331, 345},
+            {163, 477, 390, 448},
+        };
+        layout(b, N(b));
+        for (int i = 0; i < N(b); i++) {
+            if (placed[i] != 0.0f)
+                fprintf(stderr, "shaking stick: box %.0f-%.0f x %.0f-%.0f went %+.2f\n", b[i].x0, b[i].x1, b[i].y0, b[i].y1, placed[i]);
+            CHECK(placed[i] == 0.0f);
+        }
+    }
+
     if (fails)
         fprintf(stderr, "%d check(s) failed\n", fails);
     return fails != 0;
