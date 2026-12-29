@@ -1,5 +1,5 @@
 /*
- * The F1 menu: settings to try while the game runs. F1, or Back + Start on a
+ * The F1 menu: settings to change while the game runs. F1, or Back + Start on a
  * controller, opens and closes it. Two sliders for now, from 50% (for slow PCs).
  * A grey line marks the game's own 100%; from the orange line on it is hardly
  * worth its cost, from the red one it is tricky, and the menu says so:
@@ -88,7 +88,7 @@ static void show(void)
     FbMenu m;
     int i;
     memset(&m, 0, sizeof m);
-    snprintf(m.title, sizeof m.title, "Test settings");
+    snprintf(m.title, sizeof m.title, "Settings");
     snprintf(m.help, sizeof m.help, "Up/Down choose    Left/Right change    F1 close");
     m.n = ROWS;
     m.selected = s_sel;
