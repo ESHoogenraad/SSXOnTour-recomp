@@ -1717,7 +1717,7 @@ static void hud_draw_held(void)
     static HudBox box[HUD_MAX_BOXES];
     static float shift[HUD_MAX_BOXES];
     float gw = s_w ? (float)s_w : 640.0f, sq = 1.0f / (ssx3_Aspect() * 0.75f), margin = hud_margin();
-    int i, g, off, np = 0, n = s_hud_ndraws, split = hud_split(), first = s_hud.nnow;
+    int i, g, off, layer = 0, np = 0, n = s_hud_ndraws, split = hud_split(), first = s_hud.nnow;
     if (!n)
         return;
     s_hud_ndraws = 0;                   /* first: drawing them must not end up here again */
@@ -1727,6 +1727,8 @@ static void hud_draw_held(void)
         HudBox *b = &h->b;
         float w = b->x1 - b->x0;
         h->piece = w <= gw * HUD_PIECE_MAX ? np : -1;
+        layer += w > gw * 0.9f && b->y1 - b->y0 > (s_h ? (float)s_h : 480.0f) * 0.9f;
+        b->layer = layer;
         if (h->piece >= 0)
             box[np++] = *b;
         else if (split)

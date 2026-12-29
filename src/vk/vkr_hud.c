@@ -22,7 +22,10 @@ int hud_near(const HudBox *a, const HudBox *b, float dx)
  * space between them (gap <= HUD_LINE_GAP x the line's height, vertical
  * overlap >= 60% of the lower box) -- a label and its value drawn apart,
  * like the "$" and the amount of Conquer the Mountain's money counter, which
- * sit on both sides of the two-thirds line and were placed apart. */
+ * sit on both sides of the two-thirds line and were placed apart. Not what is
+ * drawn before and after a pass over the whole screen (layer): the name of an
+ * event, fading out over the clock and the song notification, took the clock
+ * to the right edge with it. */
 #define HUD_LINE_GAP 1.5f
 int hud_touch(const HudBox *a, const HudBox *b)
 {
@@ -30,7 +33,7 @@ int hud_touch(const HudBox *a, const HudBox *b)
     float ov = (a->y1 < b->y1 ? a->y1 : b->y1) - (a->y0 > b->y0 ? a->y0 : b->y0);
     float gap = a->x0 > b->x1 ? a->x0 - b->x1 : b->x0 > a->x1 ? b->x0 - a->x1 : 0.0f;
     float hmax = ha > hb ? ha : hb;
-    if (a->half != b->half)
+    if (a->half != b->half || a->layer != b->layer)
         return 0;
     if (gap <= HUD_TOUCH_PX && ov >= -HUD_TOUCH_PX)
         return 1;
@@ -317,7 +320,7 @@ void hud_halves(HudBox *box, int n, float gw)
  * rider's marker came over it. */
 static int hud_under(const HudBox *text, const HudBox *bar, float gw)
 {
-    return text->half == bar->half && hud_height(bar) <= 24.0f && hud_width(bar) > 3.0f * hud_height(bar)
+    return text->half == bar->half && text->layer == bar->layer && hud_height(bar) <= 24.0f && hud_width(bar) > 3.0f * hud_height(bar)
         && !hud_across(bar, gw) && text->x0 >= bar->x0 && text->x1 <= bar->x1
         && text->y0 >= bar->y1 && text->y0 <= bar->y1 + 2.0f * HUD_TOUCH_PX;
 }
