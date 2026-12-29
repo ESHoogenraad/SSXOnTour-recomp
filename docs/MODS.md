@@ -60,6 +60,31 @@ alpha (flat white colour), so every menu word stayed blurry. **Observed** (one f
 side, 2026-10-26). Dump while playing every mode you want covered; the
 pack covers only the textures in the dump. A pack is made from your copy's art: keep it to yourself.
 
+On Windows, `tools/upscale_pack.py DUMP MOD [MODEL]` makes the same mod. It reads most textures straight from the game's
+archives (`.big`, `.viv`, `.xsh`, `.ffn`, and the streamed `.xsb` courses inside them) and computes each key as the renderer
+does. The dump only has to hold the riders' outfits, which the game puts together while it runs; `-` means no dump. To
+make one, set `RECOMP_TEX_DUMP` to a folder's full path and start the launcher from the same window.
+
+```powershell
+$env:REALESRGAN = "C:\tools\realesrgan"; $env:TEXCONV = "C:\tools\texconv.exe"
+python tools\upscale_pack.py texdump mods\upscaled
+```
+
+It needs numpy (`python -m pip install numpy`), the C compiler that builds the game,
+[Real-ESRGAN ncnn-vulkan](https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0) (the Windows zip with the models)
+and [texconv](https://github.com/microsoft/DirectXTex/releases). Without `MODEL`, courses and riders go through the general
+model, menus and drawings through the anime model. Everything becomes 4x, except:
+
+- the skies, 8x: a side is only 256 pixels wide. The eight side pictures are joined to one panorama first, so their edges
+  stay continuous. They go through the model once, are enlarged from 4x to 8x plainly (a second pass looks painted), get the
+  original's colours back and a little grain. Courses and the menus' paper stay 4x and are mixed half and half with a
+  plain enlargement, because the model draws hard cracks in the snow.
+- light maps (many small smooth patches in one picture), pictures of 8 pixels or less, and results that do not look like the
+  original when shrunk back (film grain, dust): the game keeps its own.
+
+In `mods/load-order.txt` put `upscaled` above mods that change single pictures, such as other button icons: a later line
+wins, and the pack holds those pictures too.
+
 ## Shop preview on highlight
 
 `tools/shop_preview_mod.py GAME_DIR MODS_DIR` makes `shop-preview` from your own `screens.viv`. On, highlighting a

@@ -207,6 +207,10 @@ source code, make them with the two commands in [docs/MODS.md](docs/MODS.md#maki
      the paths of your `texdump` and `mods` folders. Add `realesrgan-x4plus` at the end for the general model; the
      default anime model is sharpest on menus and text.
 
+  On Windows, run `python tools\upscale_pack.py texdump mods\upscaled` instead, with `REALESRGAN` and `TEXCONV` set to
+  Real-ESRGAN's folder and to `texconv.exe`. It reads most textures straight from your game files, so step 1 is only
+  needed for the riders' outfits (`-` in place of `texdump` skips it). See [docs/MODS.md](docs/MODS.md).
+
 ## Play on another computer
 
 The easiest way is to run the setup AppImage there too. You can also copy the folder it installed: it holds the game,
