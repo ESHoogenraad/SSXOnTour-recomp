@@ -26,6 +26,7 @@ log says so when it cannot work (`[HFPS]`).
   Each step down costs a second or two of slower play. A higher rate is tried again after 10 seconds, and after up to 160
   when that keeps failing (`hf_load_rate` in `hf_time.c`; `RECOMP_FPS_STATS=1` logs each change).
 - Video memory for the shared images: about 400 MB at 3440x1440.
+- Memory for the frames that are kept for their images: about 200 MB.
 - Ink & Color and motion blur are off above 60. The images between would not have them, which flickers.
 
 ## What stays at the game's own rate
@@ -75,6 +76,11 @@ On Windows the window has a newer kind of swap chain (flip model), whatever the 
 the old one), and the two threads that answer the game in the graphics chip's place have a high priority. On every system
 DXT textures are decoded a block at a time, which is faster and gives the same pixels (`RECOMP_DXT_BLOCK_DECODE=0`: as
 before), and the 60 Hz vertical blank has a file of its own (`vblank_grid.c`), with the same times as before.
+
+Some short pauses are gone, on every system. Textures and helper images that are no longer needed are used again or freed
+a few at a time, instead of all at once every two seconds. The general pipelines, which draw while an optimised one is
+still being made, are made at the start on three threads. On Windows what the driver compiled is kept in
+`ssxot-pipelines.bin` next to the saves (`RECOMP_PIPELINE_CACHE=<file>`, or `0` for none); it can be deleted at any time.
 
 ## Settings
 

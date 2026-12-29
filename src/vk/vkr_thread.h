@@ -20,6 +20,8 @@ typedef HANDLE             pthread_t;
 #define pthread_mutex_lock(m)       AcquireSRWLockExclusive(m)
 #define pthread_mutex_unlock(m)     ReleaseSRWLockExclusive(m)
 #define pthread_cond_wait(c, m)     SleepConditionVariableSRW((c), (m), INFINITE, 0)
+/* the same for at most ms: 0 = nothing happened */
+#define vkr_cond_wait_ms(c, m, ms)  (SleepConditionVariableSRW((c), (m), (ms), 0) != 0)
 #define pthread_cond_signal(c)      WakeConditionVariable(c)
 #define pthread_cond_broadcast(c)   WakeAllConditionVariable(c)
 #define pthread_mutex_destroy(m)    ((void)(m))
@@ -58,6 +60,15 @@ static int pthread_detach(pthread_t th)
 
 #else
 #include <pthread.h>
+#include <time.h>
+static inline int vkr_cond_wait_ms(pthread_cond_t *c, pthread_mutex_t *m, unsigned ms)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_REALTIME, &t);
+    t.tv_sec += ms / 1000;
+    if ((t.tv_nsec += (long)(ms % 1000) * 1000000L) >= 1000000000L) { t.tv_sec++; t.tv_nsec -= 1000000000L; }
+    return pthread_cond_timedwait(c, m, &t) == 0;
+}
 #endif
 
 #endif
