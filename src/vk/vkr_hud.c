@@ -219,6 +219,16 @@ static int hud_big_letter(const HudBox *box, int n, int i)
     return 0;
 }
 
+/* Part of a bar, however short: end to end with a longer piece as high as
+ * itself. The progress bar is what is done and what is left; near the end of
+ * an event what is left is as small as a letter, a word space from the clock,
+ * and took the marker's rays and the goal's text to the middle with it. */
+static int hud_bar_end(const HudBox *b, const HudBox *bar)
+{
+    return fabsf(bar->y0 - b->y0) <= 0.5f && fabsf(bar->y1 - b->y1) <= 0.5f
+        && (fabsf(bar->x1 - b->x0) <= 1.0f || fabsf(bar->x0 - b->x1) <= 1.0f);
+}
+
 /* Glyphs joined into lines of text: each line's box, at its root. The pieces
  * are in the order they are drawn: text on a panel comes after it, and is no
  * line with what was drawn before the panel, however close (the song's name
@@ -236,7 +246,12 @@ static void hud_lines(const HudBox *box, int n, const int *order, int split, uns
         glyph[i] = (unsigned char)(hud_glyph(&box[i]) || hud_big_letter(box, n, i));
         after[i] = ray_of[i] = -1;
     }
-    for (i = 0; split && i < n; i++)
+    for (i = 0; i < n; i++)
+        if (hud_width(&box[i]) > 3.0f * hud_height(&box[i]))
+            for (j = 0; j < n; j++)
+                if (glyph[j] && hud_bar_end(&box[j], &box[i]))
+                    glyph[j] = 0;
+    for (i = 0; i < n; i++)
         if (!glyph[i] && hud_picture(&box[i]) && hud_width(&box[i]) <= 48.0f && hud_height(&box[i]) <= 48.0f)
             for (j = i + 1; j < n && !hud_picture(&box[j]) && hud_near(&box[j], &box[i], -1.0f); j++)
                 ray_of[j] = i;
@@ -296,6 +311,17 @@ void hud_halves(HudBox *box, int n, float gw)
 #undef ACROSS
 }
 
+/* Text right under a bar at the side is the bar's: the goal under the progress
+ * bar, a little further from it than what touches. A short one ("Find 15")
+ * has its centre in the middle third, and stood by the clock until the
+ * rider's marker came over it. */
+static int hud_under(const HudBox *text, const HudBox *bar, float gw)
+{
+    return text->half == bar->half && hud_height(bar) <= 24.0f && hud_width(bar) > 3.0f * hud_height(bar)
+        && !hud_across(bar, gw) && text->x0 >= bar->x0 && text->x1 <= bar->x1
+        && text->y0 >= bar->y1 && text->y0 <= bar->y1 + 2.0f * HUD_TOUCH_PX;
+}
+
 /* The pieces joined into elements (union-find over touching boxes), each with
  * its union box.
  *
@@ -332,7 +358,9 @@ int hud_group(const HudBox *box, int n, float gw, HudBox *group, int *of)
     for (meet = 1; meet >= 0; meet--)
         EACH_PAIR(p, q, i, j) {
             int a, b;
-            if (!hud_touch(&box[i], &box[j]) || meet != hud_near(&box[i], &box[j], 0.0f)
+            if (!(hud_touch(&box[i], &box[j]) || (glyph[i] && !glyph[j] && hud_under(&box[i], &box[j], gw))
+                  || (glyph[j] && !glyph[i] && hud_under(&box[j], &box[i], gw)))
+                || meet != hud_near(&box[i], &box[j], 0.0f)
                 || (a = hud_root(parent, i)) == (b = hud_root(parent, j)))
                 continue;
             if ((centred[i] || centred[j]) && hud_root(run, i) != hud_root(run, j)
