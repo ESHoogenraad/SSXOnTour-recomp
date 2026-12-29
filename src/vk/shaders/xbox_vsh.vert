@@ -206,6 +206,11 @@ void main()
     float rw = w == 0.0 ? 1.884467e19 : 1.0 / w;
     if (abs(rw) > 1.884467e19) rw = rw < 0.0 ? -1.884467e19 : 1.884467e19;
     gl_Position = vec4(ndc / rw, pos.z * pc.inv_zmax / rw, w);
+    /* A pass over the screen may give its vertices w = 0 (On Tour's glow and
+     * boost blur). That is no position to Vulkan: some drivers draw it, some
+     * do not. */
+    if (w == 0.0 && max(abs(ndc.x), abs(ndc.y)) < 64.0)
+        gl_Position = vec4(ndc, pos.z * pc.inv_zmax, 1.0);
     /* Vertex colours are clamped to 0..1 before interpolation (NV2A, xemu). */
     v_d0 = clamp(O[3], 0.0, 1.0); v_d1 = clamp(O[4], 0.0, 1.0);
     v_fog = vec4(fog_factor(O[5].x), 0.0, 0.0, 0.0);

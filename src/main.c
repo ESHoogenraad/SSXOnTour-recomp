@@ -1249,8 +1249,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
      * global, 193 reads, as SSX 3's (XDK 5558) device pointer is. */
     xbox_Nv2aMirrorFence(VA(0x002D1DE8), 0x2C, 0x30);
 
-#ifdef SSX3_VULKAN
     {
+        extern void ssx3_SetAspect(float a);
+        int vulkan = 0;
+#ifdef SSX3_VULKAN
         /* The Vulkan renderer is the default (race 53-58 FPS vs ~12 in
          * software); RECOMP_GPU=sw (or 0) keeps the software rasteriser,
          * which is also the fallback when no Vulkan device can be opened. */
@@ -1258,13 +1260,16 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
         int want = !(gpu && (!strcmp(gpu, "sw") || !strcmp(gpu, "0")));
         extern int ssx3_lensfx_nowait;
         if (want) {
-            if (vkr_backend_install())
+            vulkan = vkr_backend_install();
+            if (vulkan)
                 ssx3_lensfx_nowait = 1;
             else
                 fprintf(stderr, "[VKR] unavailable, software rasteriser stays\n");
         }
-    }
 #endif
+        if (!vulkan)
+            ssx3_SetAspect(4.0f / 3.0f);        /* its picture is 640x480 at any window shape */
+    }
 
     /*
      * TODO: Pre-initialize CRT globals if needed.

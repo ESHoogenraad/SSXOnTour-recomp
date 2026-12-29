@@ -76,6 +76,11 @@ void main()
     float rw = w == 0.0 ? 1.884467e19 : 1.0 / w;
     if (abs(rw) > 1.884467e19) rw = rw < 0.0 ? -1.884467e19 : 1.884467e19;
     gl_Position = vec4(ndc / rw, in_pos.z * pc.inv_zmax / rw, w);
+    /* A pass over the screen may give its vertices w = 0 (On Tour's glow and
+     * boost blur). That is no position to Vulkan: some drivers draw it, some
+     * do not. */
+    if (w == 0.0 && max(abs(ndc.x), abs(ndc.y)) < 64.0)
+        gl_Position = vec4(ndc, in_pos.z * pc.inv_zmax, 1.0);
     /* The NV2A clamps the vertex colours to 0..1 before they are
      * interpolated (xemu does the same): lighting that adds up past 1 must
      * not reach the combiners -- it washed every lit model out. */

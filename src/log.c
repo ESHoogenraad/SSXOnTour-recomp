@@ -216,7 +216,7 @@ static const struct { const char *tag; int level; } k_tags[] = {
     {"[VKR] pipeline cache full", LOG_WARN}, {"[VKR] this GPU cannot sample BC7", LOG_WARN},
     {"[VKR] no depth-stencil format", LOG_WARN}, {"[VKR] CRT needs", LOG_WARN},
     {"[HDTEX] cannot open", LOG_WARN}, {"[HDTEX] no HD texture pack", LOG_INFO},
-    {"[HDTEX] dumping", LOG_INFO},
+    {"[HDTEX] dumping", LOG_INFO}, {"[LISTS] visible", LOG_WARN},
     {"[GATHER]", LOG_WARN}, {"[BLOCK-STUCK]", LOG_WARN}, {"[DRAWDIST]", LOG_DEBUG}, {"[BLOCK-RESCUE]", LOG_DEBUG},  /* a lost GPU wake recovered: routine */
     {"[STATE]", LOG_DEBUG},
     {"[KERNEL]", LOG_TRACE}, {"[CS]", LOG_TRACE}, {"[PATH]", LOG_TRACE}, {"[FILE]", LOG_TRACE},

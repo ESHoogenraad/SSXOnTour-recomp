@@ -62,6 +62,7 @@ static void stats_tick(void)
 #include "vkr_hdtex.h"
 #include "../live_settings.h"
 #include "../log.h"
+#include "../sprite_tag.h"
 
 extern ptrdiff_t xbox_GetMemoryOffset(void);
 extern void *xbox_GuestToHost(uint32_t va);   /* any mapped guest range (also the web build) */
@@ -588,6 +589,8 @@ static int is_rt(uint32_t off)
     return 0;
 }
 
+static void hud_draw_held(void);
+
 /* Bind the texture stages the combiners use. */
 static void bind_textures(VkrDrawState *st)
 {
@@ -665,8 +668,8 @@ static void bind_textures(VkrDrawState *st)
                             old = s_rt_tex[j].tex;
                 if (tex)
                     ;                   /* the HD replacement */
-                else if (old && vkr_tex_update(s_vk, old, ti.hash, px))
-                    tex = old;
+                else if (old && (hud_draw_held(), vkr_tex_update(s_vk, old, ti.hash, px)))
+                    tex = old;          /* (drawn first: 2D draws that wait may show it as it was) */
                 else {
                     /* Mips for ordinary textures; a render target is
                      * rewritten in place, a cube's faces are stacked. */
@@ -957,41 +960,45 @@ static void primlog(const VkrDrawState *st, uint32_t n, int gpu_vsh)
  * element whose box centre lies in the left third of the guest screen moves
  * with the left edge, right third with the right edge; the middle third
  * (timer, trick names) stays centred, and full-width passes keep their
- * stretch. Only while the HUD is the only screen up: the briefing, pause
+ * stretch. In split screen the same goes for each player's half of the wide
+ * frame. Only while the HUD is the only screen up: the briefing, pause
  * menu and dialogs (opening and closing too) stay whole in the middle.
  *
  * An element is many draws -- text in batches of glyphs, a panel as body and
  * end caps -- in no particular order, and the HUD is one immediate-mode draw
  * function (sub_000AE9E0) with no widget boundaries to hook; the GPU runs
- * behind the game anyway. So elements are found from geometry: at each flip
- * the frame's small 2D boxes are joined into groups of touching pieces, and
- * each group is placed once, by its whole box. A draw in the next frame
- * takes the shift of the group it falls in, else (a new element, for its
- * first frame) its own. The groups are rebuilt from raw positions every
- * frame (deciding per draw tore the music notification and trick names
- * apart); only the placement is handed from an element to the same element
- * in the next frame, and changes after it has held for HUD_CONFIRM frames
- * and (leaving an edge) the box centre is HUD_BAND past a third's line -- pieces joining and
- * parting otherwise flipped elements between the edge and the middle. Draws wider
- * than HUD_PIECE_MAX of the screen -- 2D effects across the race, not HUD --
- * are placed alone and join no group.
+ * behind the game anyway. So elements are found from geometry: the 2D draws
+ * wait (s_hud_draws) until something else is drawn, a clear or the flip, their
+ * boxes are joined into groups of touching pieces, each group is placed once,
+ * by its whole box, and then they are drawn in their own order. (Before, a
+ * draw took the place of the group it fell in in the frame before, or its own
+ * if it fell in none: a prompt's moving part was torn off it for a frame.)
+ * The groups are rebuilt from raw positions every frame (deciding per draw
+ * tore the music notification and trick names apart); only the placement is
+ * handed from an element to the same element in the next frame (vkr_hud.c).
+ * Draws wider than HUD_PIECE_MAX of the screen -- 2D effects across the race,
+ * not HUD -- are placed alone and join no group.
  *
  * RECOMP_HUD_TRACE=1 logs one frame's decisions a second, =2 every frame. */
-#define HUD_CONFIRM   30               /* frames (0.5 s) a new placement must hold before it is taken:
-                                          a passing trick name merged with the speed readout for 14 */
-#define HUD_FLICKER   90               /* a change undone within this many frames is a flicker */
+typedef struct {
+    Nv2aTarget t;
+    VkrDrawState st;
+    uint32_t prim, n, k;
+    size_t v, idx;                             /* offsets into s_hud_mem */
+    HudBox b;
+    int half, piece;                           /* a pass over one player's half; its place in the layout, -1 none */
+} HudDraw;
+static HudDraw  *s_hud_draws;                  /* 2D draws that wait, in the game's order */
+static int       s_hud_ndraws;
+static uint8_t  *s_hud_mem;
+static size_t    s_hud_used, s_hud_size;
+static HudLayout s_hud;
+static int       s_hud_trace = -1, s_hud_trace_frame, s_hud_order;
+static int       s_hud_menu;                   /* a menu was up this frame */
+static double    s_hud_trace_t;
+static unsigned  s_hud_half[2];                /* the frame (s_spike_frame) + 1 that last drew the scene in this half */
 
-static HudBox   s_hud_boxes[HUD_MAX_BOXES];    /* this frame's pieces */
-static int      s_hud_nboxes;
-static HudGroup s_hud_groups[HUD_MAX_BOXES];   /* last frame's elements */
-static int      s_hud_ngroups;
-static int      s_hud_trace = -1, s_hud_trace_frame, s_hud_order;
-static int      s_hud_menu;                    /* a menu was up this frame */
-static double   s_hud_trace_t;
-
-/* The layout runs in widescreen in game; with a menu up its pieces are still
- * recorded (so the first frame after the menu closes knows its elements) but
- * nothing moves. */
+/* The layout runs in widescreen in game; with a menu up nothing moves. */
 static int s_hud_edges = -1;                   /* -1: RECOMP_HUD_EDGES not read yet */
 
 static int hud_edges_on(void)
@@ -1003,8 +1010,6 @@ static int hud_edges_on(void)
     return s_hud_edges && ssx3_WidescreenNow();
 }
 
-/* hud_place and hud_place_kept (vkr_hud.c) for this renderer's guest width,
- * aspect and RECOMP_HUD_MARGIN. */
 static float hud_margin(void)
 {
     static float margin = -1.0f;
@@ -1017,162 +1022,33 @@ static float hud_margin(void)
     return margin;
 }
 
-static float hud_place_now(const HudBox *b)
+/* A draw of the scene (not 2D) on the main target: which half of a split
+ * screen it is clipped to, if any. */
+static void hud_scene_half(const Nv2aTarget *t)
 {
-    return hud_place(b, s_w ? (float)s_w : 640.0f, 1.0f / (ssx3_Aspect() * 0.75f), hud_margin());
+    if (t->width * 2 == s_w && (t->x == 0 || t->x == t->width))
+        s_hud_half[t->x != 0] = s_spike_frame + 1;
 }
 
-static float hud_place_kept_now(const HudBox *b, float cur)
+static int hud_split(void)
 {
-    return hud_place_kept(b, cur, s_w ? (float)s_w : 640.0f, 1.0f / (ssx3_Aspect() * 0.75f), hud_margin());
+    return s_hud_half[0] + 1 > s_spike_frame && s_hud_half[1] + 1 > s_spike_frame;
 }
 
-/* At the flip: this frame's pieces joined into elements (union-find over
- * touching boxes), each placed by its union box, for the next frame. */
-static void hud_build_groups(void)
+/* The box of a draw that is flat (w == 1) in all its vertices; 0 for others. */
+static int flat_box(const Nv2aVshOutput *v, uint32_t n, HudBox *b)
 {
-    static HudBox box[HUD_MAX_BOXES];
-    int i;
-    s_hud_ngroups = hud_group(s_hud_boxes, s_hud_nboxes, s_w ? (float)s_w : 640.0f, box);
-    for (i = 0; i < s_hud_ngroups; i++)
-        s_hud_groups[i].b = box[i];
-    {
-        /* Each element against last frame's: the one at the same place
-         * (overlapping, or centres within HUD_MOTION_PX) hands over its
-         * placement, and the placement changes only after the element's box
-         * has asked for another one HUD_CONFIRM frames in a row. Without
-         * this, an element whose pieces join and part from frame to frame
-         * (text whose width changes, glyphs that come and go) moved its box
-         * centre across a third's line and back: the HUD flickered between
-         * the edge and the middle. A new element is placed at once. */
-        static HudGroup prev[HUD_MAX_BOXES];
-        static int nprev;
-        static unsigned frame, flicker_said;
-        float gw = s_w ? (float)s_w : 640.0f;
-        frame++;
-        /* With a menu up nothing moves, and its panels overlap the HUD's
-         * elements: carried over, their middle placement held the HUD in the
-         * middle for HUD_CONFIRM frames after the briefing or the pause menu
-         * closed, then it jumped to the edges. The first frame after a menu
-         * places every element afresh. */
-        if (s_hud_menu)
-            nprev = 0;
-        for (i = 0; i < s_hud_ngroups; i++) {
-            HudGroup *g = &s_hud_groups[i];
-            float want = hud_place_now(&g->b), best = 1e9f;
-            int k, m = -1;
-            for (k = 0; k < nprev; k++) {
-                const HudBox *a = &prev[k].b;
-                float dx = (a->x0 + a->x1 - g->b.x0 - g->b.x1) * 0.5f;
-                float dy = (a->y0 + a->y1 - g->b.y0 - g->b.y1) * 0.5f;
-                float d = dx * dx + dy * dy;
-                int over = a->x0 < g->b.x1 && a->x1 > g->b.x0 && a->y0 < g->b.y1 && a->y1 > g->b.y0;
-                if ((over || d <= HUD_MOTION_PX * HUD_MOTION_PX) && d < best) {
-                    best = d;
-                    m = k;
-                }
-            }
-            /* A small part of a wide element (over a third of the screen)
-             * is a new element: the briefing panel fading out over the HUD,
-             * a dialog going away. Inheriting the wide group's middle kept
-             * the leaderboard there for HUD_CONFIRM frames. */
-            if (m >= 0 && prev[m].b.x1 - prev[m].b.x0 > gw / 3.0f
-                && g->b.x1 - g->b.x0 < 0.5f * (prev[m].b.x1 - prev[m].b.x0))
-                m = -1;
-            if (m < 0) {
-                g->shift = want; g->pending = want; g->pend_n = 0;
-                g->changed = frame; g->from = want;
-                continue;
-            }
-            g->shift = prev[m].shift; g->from = prev[m].from; g->changed = prev[m].changed;
-            want = hud_place_kept_now(&g->b, g->shift);
-            if (want == g->shift) {
-                if (prev[m].pend_n > 0 && flicker_said < 50) {
-                    /* Asked for another placement for a few frames, then back:
-                     * before this rule that was a visible flicker. */
-                    flicker_said++;
-                    fprintf(stderr, "[HUD-FLICKER] held: element %.0f-%.0f x %.0f-%.0f asked %+.3f for %d frame(s), kept %+.3f\n",
-                            g->b.x0, g->b.x1, g->b.y0, g->b.y1, prev[m].pending, prev[m].pend_n, g->shift);
-                }
-                g->pend_n = 0;
-            } else {
-                g->pend_n = prev[m].pending == want ? prev[m].pend_n + 1 : 1;
-                if (g->pend_n >= HUD_CONFIRM) {
-                    if (want == g->from && frame - g->changed < HUD_FLICKER && flicker_said < 50) {
-                        flicker_said++;
-                        fprintf(stderr, "[HUD-FLICKER] element %.0f-%.0f x %.0f-%.0f went %+.3f -> %+.3f -> %+.3f within %u frames\n",
-                                g->b.x0, g->b.x1, g->b.y0, g->b.y1, g->from, g->shift, want,
-                                frame - g->changed);
-                    }
-                    g->from = g->shift; g->shift = want; g->changed = frame; g->pend_n = 0;
-                }
-            }
-            g->pending = want;
-        }
-        memcpy(prev, s_hud_groups, sizeof prev[0] * (size_t)s_hud_ngroups);
-        nprev = s_hud_menu ? 0 : s_hud_ngroups;
-        if (s_hud_menu) {
-            /* The menu's panels joined the HUD under them into wide groups
-             * placed in the middle; the first frame after the menu would
-             * draw the HUD there once. Its pieces go by their own centres. */
-            int k = 0;
-            for (i = 0; i < s_hud_ngroups; i++)
-                if (s_hud_groups[i].b.x1 - s_hud_groups[i].b.x0 <= gw / 3.0f)
-                    s_hud_groups[k++] = s_hud_groups[i];
-            s_hud_ngroups = k;
-        }
-        s_hud_menu = 0;
-    }
-    for (i = 0; i < s_hud_ngroups; i++) {
-        if (s_hud_trace_frame)
-            fprintf(stderr, "[HUD] group %d box %.0f-%.0f x %.0f-%.0f shift %+.3f\n", i,
-                    s_hud_groups[i].b.x0, s_hud_groups[i].b.x1, s_hud_groups[i].b.y0,
-                    s_hud_groups[i].b.y1, s_hud_groups[i].shift);
-    }
-    s_hud_nboxes = 0;
-}
-
-static float hud_traced(const HudBox *b, uint32_t n, float shift, const char *why)
-{
-    if (s_hud_trace_frame)
-        fprintf(stderr, "[HUD] #%d box %.0f-%.0f x %.0f-%.0f n %u shift %+.3f %s\n",
-                s_hud_order, b->x0, b->x1, b->y0, b->y1, n, shift, why);
-    return shift;
-}
-
-static float hud_shift(const Nv2aVshOutput *v, uint32_t n)
-{
-    HudBox b = {1e9f, -1e9f, 1e9f, -1e9f};
-    float gw = s_w ? (float)s_w : 640.0f;
     uint32_t i;
-    int menu;
-    if (!n || !hud_edges_on())
-        return 0.0f;
-    menu = ssx3_InGameMenuUp();
-    s_hud_menu |= menu;
+    b->x0 = b->y0 = 1e9f; b->x1 = b->y1 = -1e9f; b->half = 0;
     for (i = 0; i < n; i++) {
         if (v[i].pos[3] != 1.0f)
-            return 0.0f;                /* 3D */
-        if (v[i].pos[0] < b.x0) b.x0 = v[i].pos[0];
-        if (v[i].pos[0] > b.x1) b.x1 = v[i].pos[0];
-        if (v[i].pos[1] < b.y0) b.y0 = v[i].pos[1];
-        if (v[i].pos[1] > b.y1) b.y1 = v[i].pos[1];
+            return 0;
+        if (v[i].pos[0] < b->x0) b->x0 = v[i].pos[0];
+        if (v[i].pos[0] > b->x1) b->x1 = v[i].pos[0];
+        if (v[i].pos[1] < b->y0) b->y0 = v[i].pos[1];
+        if (v[i].pos[1] > b->y1) b->y1 = v[i].pos[1];
     }
-    s_hud_order++;
-    if (b.x1 - b.x0 > gw * 0.9f)
-        return hud_traced(&b, n, 0.0f, "full width");
-    if (b.x1 - b.x0 > gw * HUD_PIECE_MAX)
-        return hud_traced(&b, n, menu ? 0.0f : hud_place_now(&b), "wide: alone, by its centre");
-    if (s_hud_nboxes < HUD_MAX_BOXES)
-        s_hud_boxes[s_hud_nboxes++] = b;
-    if (menu)
-        return hud_traced(&b, n, 0.0f, "menu up: recorded, not moved");
-    {
-        int best = hud_find(&b, s_hud_groups, s_hud_ngroups);
-        if (best >= 0)
-            return hud_traced(&b, n, s_hud_groups[best].shift, "in last frame's element");
-    }
-    return hud_traced(&b, n, hud_place_now(&b), "new: by its own centre");
+    return n != 0;
 }
 
 /* Vertex 0 of a GPU-path draw through the CPU interpreter (the program and
@@ -1739,14 +1615,140 @@ static float vsh_first_w(const float *in, const Nv2aVshProgram *p, float *z)
     return o.pos[3];
 }
 
+/* A flat sprite of the world, the moon: the game side (ssxot_overrides.c)
+ * placed it for the wide frame and added SPRITE_TAG to x. Takes the tag off
+ * into a copy; NULL if the draw has none. */
+static const Nv2aVshOutput *world_sprite(const Nv2aVshOutput *v, uint32_t n)
+{
+    static Nv2aVshOutput *buf;
+    static uint32_t cap;
+    uint32_t i;
+    if (!n || v[0].pos[3] != 1.0f || v[0].pos[0] < SPRITE_TAG * 0.5f)
+        return NULL;
+    if (n > cap) {
+        Nv2aVshOutput *p = (Nv2aVshOutput *)realloc(buf, n * sizeof *buf);
+        if (!p)
+            return NULL;
+        buf = p;
+        cap = n;
+    }
+    memcpy(buf, v, n * sizeof *buf);
+    for (i = 0; i < n; i++)
+        if (buf[i].pos[0] >= SPRITE_TAG * 0.5f)
+            buf[i].pos[0] -= SPRITE_TAG;
+    return buf;
+}
+
+/* The draw goes to the renderer. */
+static void draw_out(uint32_t prim, const Nv2aVshOutput *v, uint32_t n, const uint32_t *idx, uint32_t k, const VkrDrawState *st)
+{
+    double t2;
+    if (n)
+        scene_before_2d(v[0].pos[3], v[0].pos[2]);
+    t2 = s_stats ? now_ms() : 0;
+    vkr_draw(s_vk, (const VkrVertex *)v, n, idx, k, st);
+    if (s_stats) { s_t[3] += now_ms() - t2; s_n[0]++; }
+    if (s_trace == 2)
+        trace_black(prim, v, n, st);
+}
+
+static size_t hud_keep(const void *p, size_t n)
+{
+    size_t at = s_hud_used;
+    if (at + n > s_hud_size) {
+        size_t ns = s_hud_size ? s_hud_size * 2 : (size_t)1 << 20;
+        uint8_t *a;
+        while (ns < at + n) ns *= 2;
+        if (!(a = (uint8_t *)realloc(s_hud_mem, ns)))
+            return (size_t)-1;
+        s_hud_mem = a; s_hud_size = ns;
+    }
+    memcpy(s_hud_mem + at, p, n);
+    s_hud_used = at + ((n + 15) & ~(size_t)15);
+    return at;
+}
+
+/* Keeps a 2D draw (its textures bound) until its element is known; 0: no
+ * memory. */
+static int hud_hold(const Nv2aTarget *t, uint32_t prim, const Nv2aVshOutput *v, uint32_t n,
+                    const uint32_t *idx, uint32_t k, const VkrDrawState *st, const HudBox *b, int half)
+{
+    HudDraw *h;
+    if (s_hud_ndraws == HUD_MAX_BOXES)
+        hud_draw_held();
+    if (!s_hud_draws && !(s_hud_draws = (HudDraw *)malloc(HUD_MAX_BOXES * sizeof *s_hud_draws)))
+        return 0;
+    h = &s_hud_draws[s_hud_ndraws];
+    h->t = *t; h->st = *st; h->b = *b; h->prim = prim; h->n = n; h->k = k; h->half = half;
+    h->v = hud_keep(v, (size_t)n * sizeof *v);
+    h->idx = h->v == (size_t)-1 ? h->v : hud_keep(idx, (size_t)k * 4);
+    if (h->idx == (size_t)-1)
+        return 0;
+    s_hud_ndraws++;
+    s_hud_menu |= ssx3_InGameMenuUp();
+    return 1;
+}
+
+/* Places the draws that wait and draws them. */
+static void hud_draw_held(void)
+{
+    static HudBox box[HUD_MAX_BOXES];
+    static float shift[HUD_MAX_BOXES];
+    float gw = s_w ? (float)s_w : 640.0f, sq = 1.0f / (ssx3_Aspect() * 0.75f), margin = hud_margin();
+    int i, g, off, np = 0, n = s_hud_ndraws, split = hud_split(), first = s_hud.nnow;
+    if (!n)
+        return;
+    s_hud_ndraws = 0;                   /* first: drawing them must not end up here again */
+    s_hud_used = 0;
+    for (i = 0; i < n; i++) {
+        HudDraw *h = &s_hud_draws[i];
+        HudBox *b = &h->b;
+        float w = b->x1 - b->x0;
+        h->piece = w <= gw * HUD_PIECE_MAX ? np : -1;
+        if (h->piece >= 0)
+            box[np++] = *b;
+        else if (split)
+            hud_halves(b, 1, gw);
+    }
+    if (!s_hud_menu)
+        hud_layout(&s_hud, box, np, split, gw, sq, margin, shift);
+    for (g = first; s_hud_trace_frame && g < s_hud.nnow; g++)
+        fprintf(stderr, "[HUD] group %d box %.0f-%.0f x %.0f-%.0f shift %+.3f\n", g,
+                s_hud.now[g].b.x0, s_hud.now[g].b.x1, s_hud.now[g].b.y0, s_hud.now[g].b.y1, s_hud.now[g].shift);
+    for (i = 0; i < n; i++) {
+        HudDraw *h = &s_hud_draws[i];
+        const char *why = "with its element";
+        float s;
+        if (s_hud_menu)
+            s = 0.0f, why = "menu up: not moved";
+        else if (h->st.keep_edges)
+            s = 0.0f, why = h->half ? "a player's half" : "full width";
+        else if (h->piece < 0)
+            s = hud_place(&h->b, gw, sq, margin), why = "wide: alone, by its centre";
+        else
+            s = shift[h->piece];
+        if (s_hud_trace_frame)
+            fprintf(stderr, "[HUD] #%d box %.0f-%.0f x %.0f-%.0f n %u shift %+.3f %s, clip %u-%u\n",
+                    ++s_hud_order, h->b.x0, h->b.x1, h->b.y0, h->b.y1, h->n, s, why, h->t.x, h->t.x + h->t.width);
+        h->st.hud_shift = s;
+        if (pick_target(&h->t, &off))
+            draw_out(h->prim, (const Nv2aVshOutput *)(s_hud_mem + h->v), h->n,
+                     (const uint32_t *)(s_hud_mem + h->idx), h->k, &h->st);
+    }
+}
+
 static int be_draw(const Nv2aTarget *t, uint32_t prim, const Nv2aVshOutput *v, uint32_t n)
 {
+    const Nv2aVshOutput *sprite = world_sprite(v, n);
     uint32_t *idx, k = 0, topo;
-    int offscreen;
+    HudBox box;
+    int offscreen, half, waits = !sprite && hud_edges_on() && flat_box(v, n, &box);
 
     double td = 0;
     if (s_stats < 0) s_stats = getenv("RECOMP_VKR_STATS") != NULL;
     if (s_stats) { td = now_ms(); stats_tick(); }
+    if (!waits)
+        hud_draw_held();
     if (!pick_target(t, &offscreen)) {
         /* RECOMP_VKR_SKIP_RT=1 (measurement): drop draws into swizzled
          * render targets (the rider shadow maps) instead of handing them to
@@ -1756,6 +1758,15 @@ static int be_draw(const Nv2aTarget *t, uint32_t prim, const Nv2aVshOutput *v, u
             skip_rt = getenv("RECOMP_VKR_SKIP_RT") != NULL;
         return skip_rt && t->swizzled;
     }
+    if (offscreen && s_hud_ndraws) {
+        hud_draw_held();                /* what waits may show this target's last picture */
+        pick_target(t, &offscreen);
+    }
+    waits = waits && !offscreen;
+    if (!waits && !offscreen && !sprite)
+        hud_scene_half(t);
+    if (sprite)
+        v = sprite;
     if (!(idx = build_idx(prim, n, &k, &topo)))
         return 0;
     if (!k)
@@ -1767,7 +1778,6 @@ static int be_draw(const Nv2aTarget *t, uint32_t prim, const Nv2aVshOutput *v, u
         memset(&st, 0, sizeof st);
         fill_state(t, &st);
         st.topology = topo;
-        st.hud_shift = offscreen ? 0.0f : hud_shift(v, n);
         if (s_gl_on < 0) s_gl_on = getenv("RECOMP_GLITCH_CATCH") != NULL;
         if (s_gl_on) gl_record(prim, n, v, offscreen, 0);
         {
@@ -1801,17 +1811,24 @@ static int be_draw(const Nv2aTarget *t, uint32_t prim, const Nv2aVshOutput *v, u
             /* Only a pass across the whole screen keeps its edge vertices on
              * the edges of the wide frame. Deciding that per vertex stretched
              * panels sliding in from off-screen (the radio box, the briefing)
-             * from the screen edge to the 4:3 middle for a frame or two. */
-            float mn = 1e9f, mx = -1e9f, gw = s_w ? (float)s_w : 640.0f;
+             * from the screen edge to the 4:3 middle for a frame or two. In
+             * split screen a pass covers one player's half, over its whole
+             * height: its outer edge stays too (left in the 4:3 middle, the
+             * tint of each half ended a strip early). */
+            float mn = 1e9f, mx = -1e9f, top = 1e9f, bot = -1e9f, gw = s_w ? (float)s_w : 640.0f;
             uint32_t q;
             for (q = 0; q < n; q++) {
                 if (v[q].pos[0] < mn) mn = v[q].pos[0];
                 if (v[q].pos[0] > mx) mx = v[q].pos[0];
+                if (v[q].pos[1] < top) top = v[q].pos[1];
+                if (v[q].pos[1] > bot) bot = v[q].pos[1];
             }
-            st.keep_edges = mx - mn > gw * 0.9f;
-            st.clip2d = !offscreen && !st.keep_edges && n && v[0].pos[3] == 1.0f && ssx3_WidescreenNow();
+            half = ((fabsf(mn) < 1.0f && fabsf(mx - gw * 0.5f) < 1.0f)
+                    || (fabsf(mn - gw * 0.5f) < 1.0f && fabsf(mx - gw) < 1.0f))
+                && top < 1.0f && bot > (s_h ? (float)s_h : 480.0f) - 1.0f;
+            st.keep_edges = !sprite && (mx - mn > gw * 0.9f || half);
+            st.clip2d = !offscreen && !sprite && !st.keep_edges && n && v[0].pos[3] == 1.0f && ssx3_WidescreenNow();
         }
-        double t2;
         bind_textures(&st);
         primlog(&st, n, 0);
         {
@@ -1822,13 +1839,13 @@ static int be_draw(const Nv2aTarget *t, uint32_t prim, const Nv2aVshOutput *v, u
         }
         if (s_trace == 2)
             trace_draw(t, prim, v, n, &st);
-        if (n)
-            scene_before_2d(v[0].pos[3], v[0].pos[2]);
-        t2 = s_stats ? now_ms() : 0;
-        vkr_draw(s_vk, (const VkrVertex *)v, n, idx, k, &st);
-        if (s_stats) { s_t[3] += now_ms() - t2; s_n[0]++; }
-        if (s_trace == 2)
-            trace_black(prim, v, n, &st);
+        if (!waits || !hud_hold(t, prim, v, n, idx, k, &st, &box, half)) {
+            if (s_hud_ndraws) {         /* no memory to keep it: in the game's order all the same */
+                hud_draw_held();
+                pick_target(t, &offscreen);
+            }
+            draw_out(prim, v, n, idx, k, &st);
+        }
     }
     s_dirty = 1;
     if (s_stats) s_t[0] += now_ms() - td;
@@ -1899,15 +1916,24 @@ static int be_draw_vsh(const Nv2aTarget *t, uint32_t prim, const float *in, uint
         return 0;
     if (s_stats < 0) s_stats = getenv("RECOMP_VKR_STATS") != NULL;
     if (s_stats) { td = now_ms(); stats_tick(); }
+    if (s_hud_ndraws && !draw_is_2d(in, p))
+        hud_draw_held();
     if (!pick_target(t, &offscreen))
         return 0;
+    if (offscreen && s_hud_ndraws) {
+        hud_draw_held();
+        pick_target(t, &offscreen);
+    }
     /* 2D draws in widescreen game: the CPU runs the program, so be_draw sees
-     * where the draw lands on screen and can anchor it (hud_shift). Which
+     * where the draw lands on screen and can anchor it (hud_hold). Which
      * draws are 2D: vertex 0 run on the CPU, w == 1. (A size limit decided
      * it before -- a text batch that grew past it went back to the middle
-     * for a frame: the HUD jumped between the edge and the 4:3 middle.) */
-    if (!offscreen && hud_edges_on() && draw_is_2d(in, p))
+     * for a frame: the HUD jumped between the edge and the 4:3 middle.)
+     * With the HUD layout off too: be_draw also places the moon. */
+    if (!offscreen && ssx3_WidescreenNow() && draw_is_2d(in, p))
         return 0;
+    if (!offscreen)
+        hud_scene_half(t);
     if (!(idx = build_idx(prim, n, &k, &topo)))
         return 0;
     if (!k)
@@ -1918,7 +1944,7 @@ static int be_draw_vsh(const Nv2aTarget *t, uint32_t prim, const float *in, uint
         memset(&st, 0, sizeof st);
         fill_state(t, &st);
         st.topology = topo;
-        st.keep_edges = 1;              /* 2D here only with the HUD layout off */
+        st.keep_edges = 1;              /* no 2D here with a wide frame */
         if (s_gl_on < 0) s_gl_on = getenv("RECOMP_GLITCH_CATCH") != NULL;
         if (s_gl_on) gl_record(prim, n, NULL, offscreen, 1);
         bind_textures(&st);
@@ -2023,6 +2049,7 @@ static int be_clear(const Nv2aTarget *t, uint32_t flags, uint32_t argb, float de
 {
     float c[4];
     int offscreen;
+    hud_draw_held();
     if (!pick_target(t, &offscreen))
         return 0;
     if (!offscreen)
@@ -2363,7 +2390,9 @@ static void be_flip(const Nv2aTarget *t)
     double tf;
     if (s_hud_trace < 0)
         s_hud_trace = getenv("RECOMP_HUD_TRACE") ? atoi(getenv("RECOMP_HUD_TRACE")) : 0;
-    hud_build_groups();                 /* this frame's elements, for the next */
+    hud_draw_held();
+    hud_layout_flip(&s_hud);
+    s_hud_menu = 0;
     s_spike_frame++;
     s_hud_order = 0;
     if (s_hud_trace_frame)
