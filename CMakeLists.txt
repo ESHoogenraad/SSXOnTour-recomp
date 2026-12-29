@@ -275,7 +275,7 @@ else()
         add_executable(vkr_offscreen_test tests/vkr_offscreen_test.c src/log.c)
         target_link_libraries(vkr_offscreen_test PRIVATE vkr)
         add_test(NAME vkr_offscreen_test COMMAND vkr_offscreen_test)
-        set_tests_properties(vkr_offscreen_test PROPERTIES SKIP_RETURN_CODE 77)
+        set_tests_properties(vkr_offscreen_test PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "RECOMP_RES=960")
     endif()
     # The shop-preview mod maker (tools/shop_preview_mod.py; the shop screens are checked when game/ has them).
     find_package(Python3 COMPONENTS Interpreter)

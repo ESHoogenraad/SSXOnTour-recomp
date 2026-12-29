@@ -129,6 +129,10 @@ matching game files as empty (`tests/kernel_mods`). Verified.
   gets finished frames, so they had an earlier frame with its HUD: score, place and boost meter were smeared while
   boosting. A draw that samples that surface now gets the picture so far (`vkr_screen_tex`); `RECOMP_SCREEN_TEX=0` gives the
   old behaviour.
+- Everything but the rider and the HUD went black during a monster trick. The game darkens the scene then with a colour
+  correction: it samples the screen and looks its red, green and blue up in tables, with the texture modes DEPENDENT_AR
+  and DEPENDENT_GB, which the fragment shader didn't have and read as black. The postcard uses one of them too. The
+  picture of the screen has the target's size for such a draw, so the scene stays sharp.
 
 ## Tools that found these
 

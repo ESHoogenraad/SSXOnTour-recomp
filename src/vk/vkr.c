@@ -2137,49 +2137,24 @@ static int screen_make(VkrContext *c, struct VkrScreen *s, uint32_t w, uint32_t 
     return 1;
 }
 
-/* The title samples the surface it is drawing the frame into (On Tour's boost
- * blur and glow): what is drawn so far, at the guest's size. Guest memory has
- * an earlier, finished frame there, with the HUD in it. A new picture only
- * when something was drawn since the last one, and never over one of this
- * frame. NULL: nothing drawn yet, or no picture to be had. */
-VkrTex *vkr_screen_tex(VkrContext *c, int opaque)
+/* Target pixels left and right of a 4:3 frame in the middle of a wide target. */
+static uint32_t screen_bar(const VkrContext *c)
 {
-    int off = c->cur_off >= 0, i;
-    VkImage main = off ? c->main.color : c->color;
-    uint32_t w = off ? c->main.w : c->w, h = off ? c->main.h : c->h;
+    int off = c->cur_off >= 0;
+    if ((off ? c->main.squeeze_all : c->squeeze_all) <= 0.5f)
+        return 0;
+    return (uint32_t)(((float)(off ? c->main.sw : c->sw)
+                       - (float)(off ? c->main.w : c->w) * (off ? c->main.scale : c->scale)) * 0.5f);
+}
+
+/* The main target as it is now into a picture; outside a pass. */
+static void screen_copy(VkrContext *c, struct VkrScreen *s)
+{
+    int off = c->cur_off >= 0;
+    VkImage main = off ? c->main.color : c->color, from = main;
     uint32_t sw = off ? c->main.sw : c->sw, sh = off ? c->main.sh : c->sh;
-    float squeeze = off ? c->main.squeeze_all : c->squeeze_all, scale = off ? c->main.scale : c->scale;
-    uint32_t bar = squeeze > 0.5f ? (uint32_t)(((float)sw - (float)w * scale) * 0.5f) : 0;
-    struct VkrScreen *s = NULL;
+    uint32_t bar = screen_bar(c);
     VkImageBlit bl = {0};
-    VkImage from = main;
-    if (!main || !(off ? c->main.color_valid : c->color_valid) || !begin_cmd(c))
-        return NULL;
-    for (i = 0; i < c->nscreen; i++)
-        if (c->screen[i].seen == c->flip_serial + 1 && c->screen[i].serial == c->main_serial)
-            return opaque ? &c->screen[i].tex_x : &c->screen[i].tex;
-    for (i = 0; i < c->nscreen && !s; i++)
-        if (c->screen[i].seen != c->flip_serial + 1)
-            s = &c->screen[i];
-    if (s && (s->w != w || s->h != h)) {    /* the target has another size since */
-        vkDeviceWaitIdle(c->dev);
-        screen_free(c, s);
-        if (!screen_make(c, s, w, h)) {
-            screen_free(c, s);
-            return NULL;
-        }
-    }
-    if (!s) {
-        if (c->nscreen == VKR_SCREEN_MAX)
-            return NULL;
-        s = &c->screen[c->nscreen];
-        if (!screen_make(c, s, w, h)) {
-            screen_free(c, s);
-            return NULL;
-        }
-        c->nscreen++;
-    }
-    end_pass(c);
     barrier(c, main, VK_IMAGE_ASPECT_COLOR_BIT,
             VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
             VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
@@ -2209,7 +2184,7 @@ VkrTex *vkr_screen_tex(VkrContext *c, int opaque)
     bl.dstSubresource = bl.srcSubresource;
     bl.srcOffsets[0].x = (int32_t)bar;      /* a 4:3 frame in the middle of a wide target */
     bl.srcOffsets[1].x = (int32_t)(sw - bar); bl.srcOffsets[1].y = (int32_t)sh; bl.srcOffsets[1].z = 1;
-    bl.dstOffsets[1].x = (int32_t)w; bl.dstOffsets[1].y = (int32_t)h; bl.dstOffsets[1].z = 1;
+    bl.dstOffsets[1].x = (int32_t)s->w; bl.dstOffsets[1].y = (int32_t)s->h; bl.dstOffsets[1].z = 1;
     vkCmdBlitImage(c->cmd, from, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                    s->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_LINEAR);
     barrier(c, s->img, VK_IMAGE_ASPECT_COLOR_BIT,
@@ -2221,6 +2196,58 @@ VkrTex *vkr_screen_tex(VkrContext *c, int opaque)
             VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
             VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
             VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+}
+
+/* The title samples the surface it is drawing the frame into (On Tour's boost
+ * blur and glow): what is drawn so far. Guest memory has an earlier, finished
+ * frame there, with the HUD in it. At the guest's size for a pass into a
+ * target of its own, which makes it smaller; at the target's for a draw onto
+ * the screen itself (the colour correction puts the whole picture back).
+ * A new one only when something was drawn since the last, and never over one
+ * of this frame. NULL: nothing drawn yet, or no
+ * picture to be had. */
+VkrTex *vkr_screen_tex(VkrContext *c, int opaque)
+{
+    int off = c->cur_off >= 0, i;
+    uint32_t w = off ? c->main.w : c->sw - 2 * screen_bar(c), h = off ? c->main.h : c->sh;
+    struct VkrScreen *s = NULL;
+    if (!(off ? c->main.color : c->color) || !(off ? c->main.color_valid : c->color_valid) || !begin_cmd(c))
+        return NULL;
+    for (i = 0; i < c->nscreen; i++)
+        if (c->screen[i].seen == c->flip_serial + 1 && c->screen[i].serial == c->main_serial
+            && c->screen[i].w == w && c->screen[i].h == h)
+            return opaque ? &c->screen[i].tex_x : &c->screen[i].tex;
+    for (i = 0; i < c->nscreen && !s; i++)
+        if (c->screen[i].seen != c->flip_serial + 1 && c->screen[i].w == w && c->screen[i].h == h)
+            s = &c->screen[i];
+    /* none of this size: in place of one long unused, or of any when full */
+    for (i = 0; i < c->nscreen && !s; i++)
+        if (c->flip_serial - c->screen[i].seen > 120 && c->screen[i].seen <= c->flip_serial)
+            s = &c->screen[i];
+    for (i = 0; i < c->nscreen && !s && c->nscreen == VKR_SCREEN_MAX; i++)
+        if (c->screen[i].seen != c->flip_serial + 1)
+            s = &c->screen[i];
+    if (s && (s->w != w || s->h != h)) {
+        if (c->flip_serial - s->seen <= 120)
+            vkDeviceWaitIdle(c->dev);
+        screen_free(c, s);
+        if (!screen_make(c, s, w, h)) {
+            screen_free(c, s);
+            return NULL;
+        }
+    }
+    if (!s) {
+        if (c->nscreen == VKR_SCREEN_MAX)
+            return NULL;
+        s = &c->screen[c->nscreen];
+        if (!screen_make(c, s, w, h)) {
+            screen_free(c, s);
+            return NULL;
+        }
+        c->nscreen++;
+    }
+    end_pass(c);
+    screen_copy(c, s);
     s->seen = c->flip_serial + 1; s->serial = c->main_serial;
     return opaque ? &s->tex_x : &s->tex;
 }
