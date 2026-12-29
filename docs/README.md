@@ -2,6 +2,7 @@
 
 - `BRINGUP.md`: how SSX On Tour was brought up: the disc, the addresses, every problem found and its fix, and the
   tools that found them. Start here to port another build or another game.
+- `HIGH-FPS.md`: frame rates above 60 on Windows: how it works and its settings.
 - `LINUX.md`: building and running on Linux, packages per distribution, the one-folder bundle, and how
   the Linux port works.
 - `LOGGING.md`: the session log and its settings. Inherited from SSX3-recomp; applies, but file names say `ssx3_`.

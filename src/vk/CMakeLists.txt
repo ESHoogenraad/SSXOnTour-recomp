@@ -87,6 +87,11 @@ if(UNIX)
     enable_testing()
     add_test(NAME vkr_settings_test COMMAND vkr_settings_test)
     set_tests_properties(vkr_settings_test PROPERTIES SKIP_RETURN_CODE 77)
+    # The images between two game frames (docs/HIGH-FPS.md): vkr_hf_capture and vkr_hf_replay.
+    add_executable(vkr_replay_test vkr_replay_test.c ../log.c)
+    target_link_libraries(vkr_replay_test PRIVATE vkr)
+    add_test(NAME vkr_replay_test COMMAND vkr_replay_test)
+    set_tests_properties(vkr_replay_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
     # Same run under the Khronos validation layer: any validation message fails it.
     add_test(NAME vkr_settings_validation COMMAND vkr_settings_test)
     set_tests_properties(vkr_settings_validation PROPERTIES SKIP_RETURN_CODE 77

@@ -9,6 +9,8 @@
  *  - no FPS counter or Audio output rows: the SDL game window does not read
  *    RECOMP_FPS_OVERLAY, and 5.1 output is XAudio2 only. Their keys in the
  *    ini are kept as they are.
+ *  - no Frame rate row: rates above 60 are Windows only (docs/HIGH-FPS.md).
+ *    The Xbox's 30 in events is RECOMP_FPS30=1, which reaches the game.
  *  - Fullscreen is on by default (off on Windows): Steam's Game Mode leaves a
  *    plain window at its 640x480, and Auto aspect then follows that 4:3.
  *  - "Auto" resolution and aspect ratio are resolved here from the desktop

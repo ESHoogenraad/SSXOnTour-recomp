@@ -893,6 +893,41 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
      *     game's 60: a doubled or skipped frame about once a second, and
      *     tearing. =0 for GDI. */
     if (!getenv("RECOMP_D3D_PRESENT"))   _putenv_s("RECOMP_D3D_PRESENT", "1");
+    {
+        /* RECOMP_FPS (docs/HIGH-FPS.md): 90..240, or 0 = unlimited: images
+         * rendered between the game's 60 frames a second; the game's speed
+         * is unchanged. Windows only: they reach the window through textures
+         * shared with its D3D11 device. */
+        const char *f = getenv("RECOMP_FPS");
+        int fps = f && *f >= '0' && *f <= '9' ? atoi(f) : 60;       /* a word is not a rate */
+        char buf[16];
+        fps = !fps ? 0 : fps < 90 ? 60 : fps > 240 ? 240 : fps;
+#ifndef _WIN32
+        if (fps != 60)
+            fprintf(stderr, "[SETTINGS] RECOMP_FPS=%s ignored: frame rates above 60 are Windows only\n", f);
+        fps = 60;
+#endif
+        snprintf(buf, sizeof buf, "%d", fps);
+        _putenv_s("RECOMP_FPS", buf);
+        if (fps != 60) {
+            static const char *const scene[] = {"RECOMP_MBLUR", "RECOMP_INK"};
+            int i;
+            /* the display's refreshes are measured; the game's vblank stays its own */
+            if (!getenv("RECOMP_VBLANK_SYNC")) _putenv_s("RECOMP_VBLANK_SYNC", "measure");
+            /* how long after its time an image is shown: what rendering it may take */
+            if (!getenv("RECOMP_HF_LEAD"))     _putenv_s("RECOMP_HF_LEAD", "8");
+            /* the images between get no scene pass: with one they would flicker */
+            for (i = 0; i < 2; i++) {
+                const char *e = getenv(scene[i]);
+                if (e && *e && atof(e) > 0.0) {
+                    _putenv_s(scene[i], "0");
+                    fprintf(stderr, "[SETTINGS] %s off: it does not combine with RECOMP_FPS=%d\n", scene[i], fps);
+                }
+            }
+        } else if (!getenv("RECOMP_PRESENT_SHARED")) {
+            _putenv_s("RECOMP_PRESENT_SHARED", "0");    /* 60: the window gets the finished picture, as before */
+        }
+    }
     /*   RECOMP_USB: emulated OHCI host + gamepad (toolkit src/usb). XAPI
      *     enumerates it, reads the XID descriptor and polls reports; input
      *     comes from a host pad, RECOMP_KEYBOARD or the RECOMP_PAD_* probes. */
