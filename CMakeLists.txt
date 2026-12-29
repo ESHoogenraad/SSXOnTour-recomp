@@ -65,6 +65,7 @@ set(GAME_SOURCES
     src/log.c
     src/journal.c
     src/mark.c
+    src/f1_menu.c
     src/perf.c
     src/hifps.c
     src/recomp_manual.c

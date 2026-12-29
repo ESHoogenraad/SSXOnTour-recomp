@@ -369,6 +369,7 @@ static void loop_trace(void)
     loop_steps = loop_draws = 0;
 }
 
+extern int ssxot_F1Frozen(void);
 void sub_000DE4F0(void)
 {
     static int fps30 = -1;
@@ -376,6 +377,10 @@ void sub_000DE4F0(void)
     if (fps30 < 0) {
         const char *e = getenv("RECOMP_FPS30");
         fps30 = e && atoi(e);
+    }
+    if (ssxot_F1Frozen()) {             /* the F1 menu is open: the race waits (f1_menu.c) */
+        g_esp += 4;                     /* ret */
+        return;
     }
     sub_000DE4F0_gen();
     app = MEM32(VA(0x003E29D0));
@@ -386,13 +391,125 @@ void sub_000DE4F0(void)
     loop_trace();
 }
 
+/*
+ * Draw distance and LOD (f1_menu.c), 0.5 to 3.0 times the game's own.
+ *
+ * Draw distance: a race camera's far limit (camera +0x1c) goes into both its
+ * projection and the box test that hides scenery, so scaling it for the
+ * length of the draw is enough. The game keeps the course loaded to about 50000
+ * around the rider, so past some 165% there is nothing left to add. Two more distances go along: the fog
+ * (sub_001D9540 hands it to the shaders; at its own distance it would hide what
+ * the longer view adds) and the sprites' fade (sub_0015A6E0).
+ *
+ * LOD: slope patches nearer than the float at 003866A8 (9000) are drawn with
+ * their fine shape, the rest coarse. Only sub_001EE780 and _790 read it.
+ * The other riders have three levels, picked every step by sub_00063520: the
+ * finest within 300 (at most 2 riders), the middle one within 3000 (at most 6),
+ * the coarse one beyond and out of view. The limits stay, the distances scale.
+ *
+ * RECOMP_DIST_TRACE=1 logs the distances once a second. RECOMP_FOG_FIXED=1
+ * leaves the fog where it is, to compare.
+ */
+extern float ssxot_DrawScale(void);
+extern float ssxot_LodScale(void);
+
+static void st_f(uint32_t a, float v)
+{
+    uint32_t u;
+    memcpy(&u, &v, sizeof u);
+    ST32(a, u);
+}
+
+static int dist_trace(void)
+{
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("RECOMP_DIST_TRACE");
+        on = e && atoi(e);
+    }
+    return on;
+}
+
+static int draw_distance_on(uint32_t cam[4], float far_was[4])
+{
+    static DWORD last;
+    float s = ssxot_DrawScale();
+    uint32_t list = MEM32(g_ecx + 0x68), i, n;      /* ecx = the race */
+    st_f(VA(0x003866A8), 9000.0f * ssxot_LodScale());
+    n = list >= 0x10000u ? MEM32(list) : 0;
+    if (n > 4) n = 0;
+    for (i = 0; i < n; i++) {
+        cam[i] = MEM32(list + 0x28 + 4 * i);
+        far_was[i] = MEMF(cam[i] + 0x1c);
+        st_f(cam[i] + 0x1c, far_was[i] * s);
+    }
+    if (dist_trace() && n && GetTickCount() - last >= 1000) {
+        last = GetTickCount();
+        fprintf(stderr, "[DIST] near %.1f far %.0f x %.2f, fog %.0f to %.0f, LOD %.0f\n", MEMF(cam[0] + 0x18),
+                far_was[0], s, MEMF(VA(0x003859F0)), MEMF(VA(0x003859F4)), MEMF(VA(0x003866A8)));
+    }
+    return (int)n;
+}
+
+static void scaled_pair(uint32_t a, uint32_t b, float s, void (*gen)(void))
+{
+    float wa = MEMF(a), wb = MEMF(b);
+    if (s == 1.0f) {
+        gen();
+        return;
+    }
+    st_f(a, wa * s);
+    st_f(b, wb * s);
+    gen();
+    st_f(a, wa);
+    st_f(b, wb);
+}
+
+extern void sub_00063520_gen(void);
+void sub_00063520(void)
+{
+    float s = ssxot_LodScale();
+    scaled_pair(VA(0x0030B4D4), VA(0x0030B4D8), s * s, sub_00063520_gen);     /* squared distances */
+}
+
+/* A rider's new level, ecx = the rider: only for the trace. */
+extern void sub_0001F030_gen(void);
+void sub_0001F030(void)
+{
+    if (dist_trace())
+        fprintf(stderr, "[DIST] rider %08X: detail level %u\n", g_ecx, MEM32(g_esp + 4));
+    sub_0001F030_gen();
+}
+
+extern void sub_001D9540_gen(void);
+void sub_001D9540(void)
+{
+    static int fixed = -1;
+    if (fixed < 0) {
+        const char *e = getenv("RECOMP_FOG_FIXED");
+        fixed = e && atoi(e);
+    }
+    scaled_pair(VA(0x003859F0), VA(0x003859F4), fixed ? 1.0f : ssxot_DrawScale(), sub_001D9540_gen);
+}
+
+extern void sub_0015A6E0_gen(void);
+void sub_0015A6E0(void)
+{
+    scaled_pair(VA(0x0036E244), VA(0x0036E240), ssxot_DrawScale(), sub_0015A6E0_gen);
+}
+
 /* The race's draw: al = 0 when the renderer was not ready and nothing was drawn.
  * The frame's step count goes ahead of it: the renderer takes it at the flip,
  * on its own thread. */
 void sub_000DDEF0(void)
 {
+    float far_was[4];
+    uint32_t cam[4];
+    int i, n = draw_distance_on(cam, far_was);
     ssxot_HfPresent();
     sub_000DDEF0_gen();
+    for (i = 0; i < n; i++)
+        st_f(cam[i] + 0x1c, far_was[i]);
     if (g_eax & 0xFF)
         loop_draws++;
     else
