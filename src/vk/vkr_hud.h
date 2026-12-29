@@ -14,7 +14,7 @@
                                           a passing trick name merged with the speed readout for 14 */
 #define HUD_FLICKER   90               /* a change undone within this many frames is a flicker */
 
-typedef struct { float x0, x1, y0, y1; int half; } HudBox;
+typedef struct { float x0, x1, y0, y1; int half; int layer; } HudBox;
 /* shift: the placement in use; pending/pend_n: a different placement and
  * for how many frames in a row the element's box has asked for it;
  * changed: the frame the placement last changed, from: what it was before
