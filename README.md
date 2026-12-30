@@ -19,7 +19,7 @@ some extras. All credit for the port itself goes there. I offer the parts back a
 What it adds:
 
 - **Windows version:** build scripts, a launcher, and controllers (tested with a DualSense over USB).
-- **60 frames a second in events** instead of 30, and up to 240 on Windows, with fewer dips.
+- **60 frames a second in events** instead of 30, with fewer dips. On Windows up to 240, by interpolation.
 - **Widescreen and picture fixes:** the HUD stays together, the moon stays in the sky, and the boost blur no longer smears
   the score.
 - **Settings menu in the game** (Windows): F1, or Back + Start on a controller. Change draw distance, detail distance (LOD)
@@ -47,7 +47,6 @@ On Linux the new parts compile and pass the tests, but I have not played them th
 
 **Working already, scripts to follow.** These run on my own PC, but others can't make them yet:
 
-- A sunset sky from SSX Blur as a mod, from your own Wii disc.
 - PlayStation button icons, from your own PlayStation 2 disc.
 - Softer course shadows and a softer mountain map, next to the upscaled textures.
 
@@ -75,7 +74,8 @@ Thanks to fedetammaro and Raajik for the port this fork is based on, to [SSX3-re
 - A settings window (the launcher) for all of the above.
 - **Graphics menu in the game** (optional): change the resolution, aspect ratio, anti-aliasing, texture filter and
   effects from the game's own Options menu, without a restart.
-- **60 frames a second in events,** twice as many as on the Xbox. On Windows up to 240.
+- **60 frames a second in events,** twice as many as on the Xbox. On Windows up to 240, by interpolation: the game stays at 60
+  and the renderer draws extra images in between.
 - **Draw distance and detail distance (LOD) sliders** (Windows): from 50%, for a slow PC, to 350%. In the launcher, and in the
   settings menu (F1) while you play.
 - **Soft player shadows** (Windows): softer edges on the riders' shadows.
