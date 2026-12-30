@@ -19,6 +19,7 @@
 #include <commctrl.h>
 #include <shellapi.h>
 #include <shobjidl.h>
+#include "mods_list.h"
 #include "sdl_pads.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,6 +41,7 @@ enum {
     ID_SKIPINTRO, ID_LOGLEVEL,
     ID_PAD0, ID_PAD1, ID_PAD2, ID_PAD3, ID_KEYS,
     ID_LOGS, ID_PLAY,
+    ID_MODS, ID_MODUP, ID_MODDOWN,
     ID_TIMER = 1
 };
 
@@ -379,7 +381,7 @@ static int fastest_hz(void)
 }
 
 /* A folder next to the launcher, or beside the folder it is in (build\ in a
- * clone), that holds `file`. 0 = neither does. */
+ * clone), that holds `file` (NULL: any). 0 = neither does. */
 static int find_near(const char *folder, const char *file, char *out, size_t n)
 {
     static const char *const up[] = {"", "\\.."};
@@ -391,13 +393,81 @@ static int find_near(const char *folder, const char *file, char *out, size_t n)
         len = GetFullPathNameA(rel, sizeof full, full, NULL);
         if (!len || len >= sizeof full)
             continue;
-        snprintf(probe, sizeof probe, "%s\\%s", full, file);
-        if (file_exists(probe)) {
+        snprintf(probe, sizeof probe, "%s\\%s", full, file ? file : "");
+        if (file ? file_exists(probe) : GetFileAttributesA(full) != INVALID_FILE_ATTRIBUTES) {
             snprintf(out, n, "%s", full);
             return 1;
         }
     }
     return 0;
+}
+
+/* ---- asset mods (docs/MODS.md) --------------------------------------------
+ * The folders in mods\, a column of its own when there are any. A tick is a
+ * line in mods\load-order.txt, written when something changed. */
+static ModEntry s_mods[MODS_LIST_MAX];
+static int s_nmods, s_mods_changed, s_mods_filling;
+static char s_mods_dir[MAX_PATH];
+
+static void mods_scan(void)
+{
+    DWORD len = GetEnvironmentVariableA("RECOMP_MODS_DIR", s_mods_dir, sizeof s_mods_dir);
+    if (len < sizeof s_mods_dir && (len || find_near("mods", "load-order.txt", s_mods_dir, sizeof s_mods_dir)
+                                    || find_near("mods", NULL, s_mods_dir, sizeof s_mods_dir)))
+        s_nmods = mods_list_scan(s_mods_dir, s_mods, MODS_LIST_MAX);
+}
+
+static void mods_show(int selected)
+{
+    HWND lv = GetDlgItem(s_wnd, ID_MODS);
+    int i;
+    s_mods_filling = 1;
+    ListView_DeleteAllItems(lv);
+    for (i = 0; i < s_nmods; i++) {
+        LVITEMA it = {0};
+        it.mask = LVIF_TEXT;
+        it.iItem = i;
+        it.pszText = s_mods[i].label;
+        SendMessageA(lv, LVM_INSERTITEMA, 0, (LPARAM)&it);
+        ListView_SetCheckState(lv, i, s_mods[i].on);
+    }
+    if (selected >= 0) {
+        ListView_SetItemState(lv, selected, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+        ListView_EnsureVisible(lv, selected, FALSE);
+    }
+    s_mods_filling = 0;
+}
+
+static void mods_ticked(const NMLISTVIEW *n)
+{
+    if (s_mods_filling || !(n->uChanged & LVIF_STATE) || !((n->uOldState ^ n->uNewState) & LVIS_STATEIMAGEMASK)
+        || n->iItem < 0 || n->iItem >= s_nmods)
+        return;
+    s_mods[n->iItem].on = ListView_GetCheckState(GetDlgItem(s_wnd, ID_MODS), n->iItem) != 0;
+    s_mods_changed = 1;
+}
+
+static void mods_move(int by)
+{
+    int i = ListView_GetNextItem(GetDlgItem(s_wnd, ID_MODS), -1, LVNI_SELECTED), to = i + by;
+    ModEntry m;
+    if (i < 0 || to < 0 || to >= s_nmods)
+        return;
+    m = s_mods[i];
+    s_mods[i] = s_mods[to];
+    s_mods[to] = m;
+    s_mods_changed = 1;
+    mods_show(to);
+}
+
+static void mods_save(void)
+{
+    if (!s_mods_changed)
+        return;
+    s_mods_changed = 0;
+    if (!mods_list_save(s_mods_dir, s_mods, s_nmods))
+        MessageBoxA(s_wnd, "The mods were not changed: mods\\load-order.txt cannot be written.",
+                    "SSX On Tour", MB_ICONWARNING);
 }
 
 static void load_settings(void)
@@ -457,6 +527,7 @@ static void save_settings(void)
     ini_set_int("hud_edges", IsDlgButtonChecked(s_wnd, ID_HUDEDGES) == BST_CHECKED);
     ini_set_int("skip_intro", IsDlgButtonChecked(s_wnd, ID_SKIPINTRO) == BST_CHECKED);
     ini_set_int("log_level", (int)SendDlgItemMessageA(s_wnd, ID_LOGLEVEL, CB_GETCURSEL, 0, 0));
+    mods_save();
 }
 
 /* ---- launch -------------------------------------------------------------- */
@@ -639,7 +710,7 @@ static void make_fonts(void)
 
 static void build(void)
 {
-    int y = 14, i;
+    int y = 14, i, wide = 520;
     HWND cb;
     char auto_res[96], auto_hz[64];
     add("STATIC", "SSX On Tour", 0, -1, 20, y, 300, 30, s_title);
@@ -734,8 +805,24 @@ static void build(void)
     add("BUTTON", "Open logs", BS_PUSHBUTTON | WS_TABSTOP, ID_LOGS, 20, y, 100, 30, s_font);
     add("BUTTON", "Play", BS_DEFPUSHBUTTON | WS_TABSTOP, ID_PLAY, 380, y, 120, 30, s_bold);
     y += 46;
+    mods_scan();
+    if (s_nmods) {
+        LVCOLUMNA col = {0};
+        add("STATIC", "Mods", 0, -1, 530, 58, 270, 18, s_bold);
+        cb = add(WC_LISTVIEWA, "", WS_BORDER | WS_TABSTOP | LVS_REPORT | LVS_NOCOLUMNHEADER | LVS_SINGLESEL | LVS_SHOWSELALWAYS,
+                 ID_MODS, 530, 80, 290, 260, s_font);
+        ListView_SetExtendedListViewStyle(cb, LVS_EX_CHECKBOXES | LVS_EX_LABELTIP);
+        col.mask = LVCF_WIDTH;
+        col.cx = S(286) - GetSystemMetrics(SM_CXVSCROLL);
+        SendMessageA(cb, LVM_INSERTCOLUMNA, 0, (LPARAM)&col);
+        add("BUTTON", "Move up", BS_PUSHBUTTON | WS_TABSTOP, ID_MODUP, 530, 346, 90, 26, s_font);
+        add("BUTTON", "Move down", BS_PUSHBUTTON | WS_TABSTOP, ID_MODDOWN, 626, 346, 90, 26, s_font);
+        add("STATIC", "Where two mods change the same thing, the lower one wins.", 0, -1, 530, 378, 290, 34, s_font);
+        mods_show(-1);
+        wide = 840;
+    }
     {
-        RECT r = {0, 0, S(520), S(y)};
+        RECT r = {0, 0, S(wide), S(y)};
         AdjustWindowRectEx(&r, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE, 0);
         SetWindowPos(s_wnd, NULL, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER);
     }
@@ -753,6 +840,8 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
             return 0;
         case ID_PLAY: if (s_game_ok) play(); return 0;
         case ID_LOGS: open_logs(); return 0;
+        case ID_MODUP: mods_move(-1); return 0;
+        case ID_MODDOWN: mods_move(1); return 0;
         }
         break;
     case WM_HSCROLL: {
@@ -768,6 +857,8 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
         for (i = 0; n->code == NM_CUSTOMDRAW && i < SLIDERS; i++)
             if (n->idFrom == (UINT_PTR)k_sliders[i].id)
                 return slider_draw((const NMCUSTOMDRAW *)l, i);
+        if (n->idFrom == ID_MODS && n->code == LVN_ITEMCHANGED)
+            mods_ticked((const NMLISTVIEW *)l);
         break;
     }
     case WM_TIMER:

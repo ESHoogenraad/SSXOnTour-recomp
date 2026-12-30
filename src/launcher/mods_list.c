@@ -1,17 +1,35 @@
 /* The launcher's asset mod list (mods_list.h). */
 #include "mods_list.h"
 
-#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#define strcasecmp _stricmp
+#define SAME_NAME(a, b) (!_stricmp(a, b))
+#else
+#include <dirent.h>
 #include <strings.h>
 #include <sys/stat.h>
+#define SAME_NAME(a, b) (!strcmp(a, b))
+#endif
+
+/* A mod that is off keeps its place: a comment to the game. */
+#define OFF "#off "
 
 static int is_dir(const char *p)
 {
+#ifdef _WIN32
+    DWORD a = GetFileAttributesA(p);
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+#else
     struct stat st;
     return stat(p, &st) == 0 && S_ISDIR(st.st_mode);
+#endif
 }
 
 /* The game's rule (kernel_mods.c): one folder, no separators, no "..". A
@@ -28,7 +46,7 @@ static int add(const char *dir, const char *name, int on, ModEntry *mods, int n,
     ModEntry *m;
     int i;
     for (i = 0; i < n; i++)
-        if (!strcmp(mods[i].name, name))
+        if (SAME_NAME(mods[i].name, name))
             return n;
     snprintf(path, sizeof path, "%s/%s", dir, name);
     if (n == max || !name_ok(name) || strlen(name) >= sizeof mods[0].name || !is_dir(path))
@@ -57,9 +75,7 @@ int mods_list_scan(const char *dir, ModEntry *mods, int max)
 {
     char path[1200], line[256];
     FILE *f;
-    DIR *d;
-    struct dirent *de;
-    int n = 0, first_off;
+    int n = 0, unlisted;
     snprintf(path, sizeof path, "%s/load-order.txt", dir);
     if ((f = fopen(path, "r"))) {
         while (fgets(line, sizeof line, f)) {
@@ -69,19 +85,40 @@ int mods_list_scan(const char *dir, ModEntry *mods, int max)
             e = s + strlen(s);
             while (e > s && (e[-1] == '\n' || e[-1] == '\r' || e[-1] == ' ' || e[-1] == '\t'))
                 *--e = 0;
-            if (*s != '#')
+            if (!strncmp(s, OFF, sizeof OFF - 1))
+                n = add(dir, s + sizeof OFF - 1, 0, mods, n, max);
+            else if (*s != '#')
                 n = add(dir, s, 1, mods, n, max);
         }
         fclose(f);
     }
-    first_off = n;
-    if ((d = opendir(dir))) {
-        while ((de = readdir(d)))
-            if (strcmp(de->d_name, ".") && strcmp(de->d_name, ".."))
-                n = add(dir, de->d_name, 0, mods, n, max);
-        closedir(d);
+    unlisted = n;
+#ifdef _WIN32
+    {
+        WIN32_FIND_DATAA fd;
+        HANDLE h;
+        snprintf(path, sizeof path, "%s/*", dir);
+        if ((h = FindFirstFileA(path, &fd)) != INVALID_HANDLE_VALUE) {
+            do
+                if (strcmp(fd.cFileName, ".") && strcmp(fd.cFileName, ".."))
+                    n = add(dir, fd.cFileName, 0, mods, n, max);
+            while (FindNextFileA(h, &fd));
+            FindClose(h);
+        }
     }
-    qsort(mods + first_off, (size_t)(n - first_off), sizeof *mods, by_name);
+#else
+    {
+        DIR *d;
+        struct dirent *de;
+        if ((d = opendir(dir))) {
+            while ((de = readdir(d)))
+                if (strcmp(de->d_name, ".") && strcmp(de->d_name, ".."))
+                    n = add(dir, de->d_name, 0, mods, n, max);
+            closedir(d);
+        }
+    }
+#endif
+    qsort(mods + unlisted, (size_t)(n - unlisted), sizeof *mods, by_name);
     return n;
 }
 
@@ -97,7 +134,6 @@ int mods_list_save(const char *dir, const ModEntry *mods, int n)
         return 0;
     fprintf(f, "# Enabled asset mods, one folder name per line; a later line wins (written by the launcher)\n");
     for (i = 0; i < n; i++)
-        if (mods[i].on)
-            fprintf(f, "%s\n", mods[i].name);
+        fprintf(f, "%s%s\n", mods[i].on ? "" : OFF, mods[i].name);
     return fclose(f) == 0;
 }

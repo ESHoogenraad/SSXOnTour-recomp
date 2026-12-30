@@ -23,8 +23,7 @@ the controllers. After a change to `src\ssxot_overrides.c`, run `scripts\regen.p
 To play, start `build\launcher.exe`. Saves go to `%LOCALAPPDATA%\xboxrecomp\UDATA\45410082\`.
 
 Different from Linux: the launcher starts the game in `build\`, so your own `keys.ini` goes there. "Fullscreen" is off by
-default. The launcher has no list of mods: write the names of their folders in `mods\load-order.txt`
-([docs/MODS.md](MODS.md)).
+default. The launcher shows its list of mods ([docs/MODS.md](MODS.md)) when there is a folder in `mods\`.
 
 If you have a disc image (`.iso`) instead, unpack it first: `python -I tools\xiso_extract.py <your.iso> game`.
 

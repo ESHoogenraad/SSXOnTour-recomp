@@ -3,8 +3,8 @@
 A mod is a folder in `mods/`, next to `hd-textures/` (the game's working directory; `RECOMP_MODS_DIR` points
 elsewhere). Turn mods on and order them in the launcher's **Asset mods** list, or by hand in
 `mods/load-order.txt`: one folder name per line, `#` starts a comment, and a **later line wins** when two mods
-change the same file. A mod that is not listed is off. The launcher rewrites this file when you press Play, so
-comments in it do not survive that.
+change the same file. A mod that is not listed is off; the launcher writes one you turn off as `#off name`, so
+that it keeps its place. The launcher rewrites this file, so other comments in it do not survive.
 
 ```text
 mods/
