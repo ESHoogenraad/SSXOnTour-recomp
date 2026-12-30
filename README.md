@@ -38,6 +38,15 @@ What it adds:
 
 On Linux the new parts compile and pass the tests, but I have not played them there yet.
 
+**Ideas for later,** no promises:
+
+- Nintendo Village, the extra course of the GameCube version, made from your own GameCube disc.
+- Skies and visual effects from SSX Blur, made from your own Wii disc, each with its own switch.
+- PlayStation button icons, made from your own PlayStation 2 disc.
+- Softer course shadows and a softer mountain map in the script for upscaled textures.
+- Mirror mode: every course mirrored left to right.
+- Frame rates above 60 and the settings menu on Linux.
+
 Thanks to fedetammaro, to [SSX3-recomp](https://github.com/koenhendriks/SSX3-recomp) for most of the Windows parts, to
 [xenophobentx/xboxrecomp](https://github.com/xenophobentx/xboxrecomp) for the frame timing, and to AmarilloNL's
 [ssx3-recomp](https://github.com/AmarilloNL/ssx3-recomp) for ideas. Made with [Claude Code](https://claude.com/claude-code).
