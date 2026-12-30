@@ -11,6 +11,7 @@ fails the build. SSXOT_UPSCALE=0 turns that off.
 """
 import argparse
 import hashlib
+import http.client
 import os
 import random
 import shutil
@@ -56,7 +57,7 @@ def fetch(what, path):
         with urllib.request.urlopen(url, timeout=60) as r, open(part, "wb") as f:
             shutil.copyfileobj(r, f)
         os.replace(part, path)
-    except OSError as e:
+    except (OSError, http.client.HTTPException) as e:
         raise Stop(f"the download failed: {e}")
     if not good():
         os.remove(path)

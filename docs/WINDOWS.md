@@ -24,6 +24,7 @@ After the first build, `build.bat` also makes the [upscaled textures](MODS.md#up
 turns them on. That happens once, and takes about 8 minutes on a GeForce RTX 4090 and much longer on a slower card:
 
 - It first times your graphics card and says how long it will take. If that is more than 90 minutes, it does not start.
+- Only tested on that RTX 4090. Slower cards, and AMD and Intel graphics, are untested.
 - It downloads 46 MB into `work\upscale-tools`: [Real-ESRGAN ncnn-vulkan](https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0)
   (April 2022) and [texconv](https://github.com/microsoft/DirectXTex/releases/tag/dec2026) (December 2026), from their makers' own
   releases. A file that is not exactly the known one is not used. If the toolkit's Python has no numpy, pip installs it.
