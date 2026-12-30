@@ -63,7 +63,7 @@ Not supported yet:
   and is refused; [docs/BRINGUP.md](docs/BRINGUP.md) explains what a port to it involves.
 - **macOS, browser.** (The WebAssembly build this project inherited has not been tried with this game.)
 
-Windows (x64) works, but is new, tried on one computer so far, and only built from the source code: see
+Windows (x64) works, but is new, tried on two computers so far, and only built from the source code: see
 [docs/WINDOWS.md](docs/WINDOWS.md).
 
 ## Get started
@@ -159,7 +159,7 @@ tools/play.sh             # or start the game straight away
 | Z / X / A / S | A / B / X / Y | Q / E | White / Black |
 | 1 / 3 | Left / right trigger | Arrow keys | D-pad |
 | Numpad 8 4 2 6 | Left stick | I J K L | Right stick |
-| F11 or Alt+Enter | Fullscreen | F1 (Windows) | Draw distance and LOD |
+| F11 or Alt+Enter | Fullscreen | F1 (Windows) | Settings menu |
 
 **Saves** go to `~/.local/share/xboxrecomp/UDATA/45410082/`.
 
