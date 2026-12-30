@@ -170,7 +170,7 @@ starts in a window unless you set `RECOMP_FULLSCREEN=1`.
 it; "4:3 (original)" turns it off. Without the launcher: `RECOMP_WIDESCREEN=16:9 tools/play.sh` (or `21:9`, `32:9`,
 `0`). Untick "HUD at the screen edges" to keep the HUD in the middle 4:3.
 
-**Soft shadows** (Windows): softer edges on the riders' shadows, in the launcher and the F1 menu. Without the launcher:
+**Soft player shadows** (Windows): softer edges on the riders' shadows, in the launcher and the F1 menu. Without the launcher:
 `RECOMP_SOFT_SHADOWS=1`.
 
 **Draw distance and LOD** (Windows): two sliders in the launcher, and in the game with F1 or Back + Start. 100% is the

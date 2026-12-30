@@ -113,7 +113,7 @@ static void show(void)
         if (i == s_sel && v >= k_rows[i].line)
             snprintf(m.warning, sizeof m.warning, "%s", v >= k_rows[i].tricky ? "Tricky!!" : "High");
     }
-    snprintf(m.row[i].label, sizeof m.row[i].label, "Soft shadows");
+    snprintf(m.row[i].label, sizeof m.row[i].label, "Soft player shadows");
     snprintf(m.row[i].value, sizeof m.row[i].value, "%s", s_soft ? "On" : "Off");
     m.row[i].slider = -1.0f;
     xbox_FramebufferMenu(&m);

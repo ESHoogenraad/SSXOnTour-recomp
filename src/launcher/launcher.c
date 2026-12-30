@@ -702,7 +702,7 @@ static void build(void)
     y += 24;
     add("BUTTON", "CRT TV shader (needs a resolution above 480p)", BS_AUTOCHECKBOX | WS_TABSTOP, ID_CRT, 20, y, 400, 22, s_font);
     y += 24;
-    add("BUTTON", "Soft shadows under the riders", BS_AUTOCHECKBOX | WS_TABSTOP, ID_SOFTSHADOWS, 20, y, 400, 22, s_font);
+    add("BUTTON", "Soft player shadows", BS_AUTOCHECKBOX | WS_TABSTOP, ID_SOFTSHADOWS, 20, y, 400, 22, s_font);
     y += 24;
     add("BUTTON", "Ink && Color (outlines and richer colours; 60 FPS only)", BS_AUTOCHECKBOX | WS_TABSTOP, ID_INK, 20, y, 400, 22, s_font);
     y += 24;
