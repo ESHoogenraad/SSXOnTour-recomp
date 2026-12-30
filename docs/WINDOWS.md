@@ -25,6 +25,8 @@ To play, start `build\launcher.exe`. Saves go to `%LOCALAPPDATA%\xboxrecomp\UDAT
 Different from Linux: the launcher starts the game in `build\`, so your own `keys.ini` goes there. "Fullscreen" is off by
 default. The launcher shows its list of mods ([docs/MODS.md](MODS.md)) when there is a folder in `mods\`.
 
-If you have a disc image (`.iso`) instead, unpack it first: `python -I tools\xiso_extract.py <your.iso> game`.
+If you have a disc image (`.iso`) instead, unpack it first: `python -I tools\xiso_extract.py <your.iso> game`. It reads a
+full disc image and one with only the game partition (an XISO). Turn a compressed image (`.cci`, `.cso`, `.chd`) into an
+`.iso` first.
 
 The scripts and the launcher come from [SSX3-recomp](https://github.com/koenhendriks/SSX3-recomp).
