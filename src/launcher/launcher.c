@@ -103,8 +103,8 @@ static const struct { const char *label, *value; } k_msaa[] = {
 #define PCT_GAME  100                   /* as the game has it, a grey line */
 #define PCT_STEP  5
 static const struct { int id, id_pct; const char *key, *var, *label; int most, line, tricky; } k_sliders[] = {
-    {ID_DRAWDIST, ID_DRAWDIST_PCT, "draw_distance", "RECOMP_DRAW_DIST", "Draw distance", 350, 150, 200},
-    {ID_LOD, ID_LOD_PCT, "lod", "RECOMP_LOD", "Detail distance", 350, 250, 300},
+    {ID_DRAWDIST, ID_DRAWDIST_PCT, "draw_distance", "RECOMP_DRAW_DIST", "Draw distance", 350, 135, 180},
+    {ID_LOD, ID_LOD_PCT, "lod", "RECOMP_LOD", "Detail distance", 350, 200, 300},
 };
 #define SLIDERS ((int)(sizeof k_sliders / sizeof k_sliders[0]))
 
@@ -294,7 +294,7 @@ static void slider_text(int i)
     char t[48];
     int v = slider_pct(i);
     snprintf(t, sizeof t, "%d%%  %s", v, v >= k_sliders[i].tricky ? "Tricky!!"
-             : v >= k_sliders[i].line ? "Minimal visual difference" : "");
+             : v >= k_sliders[i].line ? "High" : "");
     SetDlgItemTextA(s_wnd, k_sliders[i].id_pct, t);
     InvalidateRect(GetDlgItem(s_wnd, k_sliders[i].id), NULL, FALSE);
 }

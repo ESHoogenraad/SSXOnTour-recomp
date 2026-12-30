@@ -174,7 +174,7 @@ it; "4:3 (original)" turns it off. Without the launcher: `RECOMP_WIDESCREEN=16:9
 `RECOMP_SOFT_SHADOWS=1`.
 
 **Draw distance and LOD** (Windows): two sliders in the launcher, and in the game with F1 or Back + Start. 100% is the
-game's own; down to 50% helps a slow PC, and from the orange line on you pay a lot for little. A race waits while the menu is
+game's own; down to 50% helps a slow PC, and from the red line on you pay a lot for little. A race waits while the menu is
 open. Closing it saves the values for the next start. Without the launcher: `RECOMP_DRAW_DIST=125`, `RECOMP_LOD=150`.
 
 **Frame rate:** events draw 60 frames a second, like the menus; on the Xbox they draw 30. The game's speed is the same.

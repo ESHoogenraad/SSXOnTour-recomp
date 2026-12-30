@@ -1,13 +1,13 @@
 /*
  * The F1 menu: settings to change while the game runs. F1, or Back + Start on a
  * controller, opens and closes it. Two sliders, from 50% (for slow PCs).
- * A grey line marks the game's own 100%; from the orange line on it is hardly
- * worth its cost, from the red one it is tricky, and the menu says so:
+ * A grey line marks the game's own 100%; from the orange line on it is high,
+ * from the red one it is tricky, and the menu says so:
  *
- *   Draw distance   up to 350%, lines at 150% and 200%: how far the view reaches (the
+ *   Draw distance   up to 350%, lines at 135% and 180%: how far the view reaches (the
  *                   race cameras' far limit, the distances at which sprites
  *                   fade, the fog with it)
- *   Detail distance up to 350%, lines at 250% and 300%: how far away the slope keeps
+ *   Detail distance up to 350%, lines at 200% and 300%: how far away the slope keeps
  *                   its fine shape and the riders theirs (the game's LOD)
  *
  * And soft edges for the riders' shadows, on or off (live_set_soft_shadows,
@@ -68,10 +68,10 @@ extern int ssx3_InGame(void);
 extern int ssx3_InGameMenuUp(void);
 
 /* most, line, tricky: launcher.c has the same. The course is loaded to about 167% of the
- * game's own draw distance: soon after 150% there is nothing more to see. */
+ * game's own draw distance: from about there on there is nothing more to see. */
 static const struct { const char *label, *key; volatile int *pct; int most, line, tricky; } k_rows[] = {
-    {"Draw distance", "draw_distance", &s_draw, 350, 150, 200},
-    {"Detail distance (LOD)", "lod", &s_lod, 350, 250, 300},
+    {"Draw distance", "draw_distance", &s_draw, 350, 135, 180},
+    {"Detail distance (LOD)", "lod", &s_lod, 350, 200, 300},
 };
 #define SLIDERS ((int)(sizeof k_rows / sizeof k_rows[0]))
 #define ROWS (SLIDERS + 1)              /* the soft shadows come last */
@@ -111,7 +111,7 @@ static void show(void)
         m.row[i].mark = (float)(k_rows[i].line - PCT_MIN) / (float)(k_rows[i].most - PCT_MIN);
         m.row[i].mark2 = (float)(k_rows[i].tricky - PCT_MIN) / (float)(k_rows[i].most - PCT_MIN);
         if (i == s_sel && v >= k_rows[i].line)
-            snprintf(m.warning, sizeof m.warning, "%s", v >= k_rows[i].tricky ? "Tricky!!" : "Minimal visual difference");
+            snprintf(m.warning, sizeof m.warning, "%s", v >= k_rows[i].tricky ? "Tricky!!" : "High");
     }
     snprintf(m.row[i].label, sizeof m.row[i].label, "Soft shadows");
     snprintf(m.row[i].value, sizeof m.row[i].value, "%s", s_soft ? "On" : "Off");
