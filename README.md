@@ -44,11 +44,14 @@ The settings menu, over a race that waits:
 
 On Linux the new parts compile and pass the tests, but I have not played them there yet.
 
+**Working already, scripts to follow.** These run on my own PC, but others can't make them yet:
+
+- A sunset sky from SSX Blur as a mod, from your own Wii disc.
+- PlayStation button icons, from your own PlayStation 2 disc.
+- Softer course shadows and a softer mountain map, next to the upscaled textures.
+
 **Ideas for later,** no promises:
 
-- Skies from SSX Blur as a mod, made from your own Wii disc.
-- PlayStation button icons, made from your own PlayStation 2 disc.
-- Softer course shadows and a softer mountain map in the script for upscaled textures.
 - Mirror mode: every course mirrored left to right.
 - Frame rates above 60 and the settings menu on Linux.
 
@@ -71,6 +74,12 @@ Thanks to fedetammaro and Raajik for the port this fork is based on, to [SSX3-re
 - A settings window (the launcher) for all of the above.
 - **Graphics menu in the game** (optional): change the resolution, aspect ratio, anti-aliasing, texture filter and
   effects from the game's own Options menu, without a restart.
+- **60 frames a second in events,** twice as many as on the Xbox. On Windows up to 240.
+- **Draw distance and detail distance (LOD) sliders** (Windows): from 50%, for a slow PC, to 350%. In the launcher, and in the
+  settings menu (F1) while you play.
+- **Soft player shadows** (Windows): softer edges on the riders' shadows.
+- **Mods on and off while you play** (Windows): texture mods change at once, other mods after a restart.
+- **Nintendo Village** (optional): the GameCube version of Last Call, made from your own GameCube disc.
 
 ![The rider up close: blocky at 480p, smooth at 1080p, and with ink outlines](docs/screenshots/zoom-rider.jpg)
 
