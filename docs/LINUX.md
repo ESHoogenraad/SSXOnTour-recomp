@@ -23,11 +23,11 @@ build-linux/launcher                      # or: the settings window, then Play
 
 `build-linux/launcher` (src/launcher/launcher_sdl.c, SDL2 + SDL2_ttf +
 fontconfig; skipped by CMake when those are missing) is the Windows launcher's
-counterpart. It uses the same `launcher.ini` next to it and the same `RECOMP_*` hand-off, but shows only the
+counterpart. It uses the same `launcher.ini` next to it and the same `RECOMP_*` hand-off, and shows the
 settings this game honours (resolution, aspect ratio, anti-aliasing, texture filtering, fullscreen, HUD position,
 CRT, Ink & Color, intro movies, log detail, mods). "Auto" resolution comes from the desktop the launcher is on, and
-`RECOMP_USB_PADS` comes from the number of controllers. There are no FPS counter or 5.1 rows, because the Linux game
-window and audio don't support them yet. The folder picker is zenity
+`RECOMP_USB_PADS` comes from the number of controllers. Unlike the Windows launcher
+it has no FPS counter or 5.1 rows, because the Linux game window and audio don't support them yet; only this one has the mods list. The folder picker is zenity
 or kdialog, and you can also type the path. The game starts in the launcher's
 folder, or its parent when `game/` is there (`build-linux/` in this tree, `bin/` in the
 one-folder build). Without a terminal, its output goes to `logs/` beside the game folder.

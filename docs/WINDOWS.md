@@ -26,6 +26,11 @@ Different from Linux: the launcher starts the game in `build\`, so your own `key
 default. The launcher has no list of mods: write the names of their folders in `mods\load-order.txt`
 ([docs/MODS.md](MODS.md)).
 
+Controllers are read through SDL2. If a remapper such as DS4Windows is running, the game may see both the real
+controller and the remapper's virtual one, as two players (from reading the code, not tried): close the remapper, or hide
+the real controller from other programs.
+
 If you have a disc image (`.iso`) instead, unpack it first: `python -I tools\xiso_extract.py <your.iso> game`.
 
-The scripts and the launcher come from [SSX3-recomp](https://github.com/koenhendriks/SSX3-recomp).
+The Windows version is the work of [ESHoogenraad](https://github.com/ESHoogenraad). The scripts and the launcher come
+from [SSX3-recomp](https://github.com/koenhendriks/SSX3-recomp).
