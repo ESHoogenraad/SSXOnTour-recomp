@@ -89,6 +89,32 @@ model, menus and drawings through the anime model. Everything becomes 4x, except
 In `mods/load-order.txt` put `upscaled` above mods that change single pictures, such as other button icons: a later line
 wins, and the pack holds those pictures too.
 
+## Nintendo Village
+
+On the GameCube, Last Call is Nintendo Village: the same course with Nintendo pictures on its signs, screens and snow.
+`tools/nintendo_village.py GAMECUBE_DISC MODS_DIR` makes that a mod for your Xbox game, from your own GameCube disc of
+SSX On Tour:
+
+```powershell
+python tools\nintendo_village.py "C:\discs\SSX On Tour.rvz" mods
+```
+
+- The disc is an `.iso` (or `.gcm`) or Dolphin's `.rvz`; Dolphin converts other formats (right-click the game, Convert
+  File). The script needs numpy (`python -m pip install numpy`), and for an `.rvz` also Python 3.14 or the package
+  `zstandard`. It also reads your extracted Xbox game (`--game`, default `game/data`), which it leaves as it is.
+- Without anything else the pictures stay as they are on the disc. With `REALESRGAN` set to the folder of Real-ESRGAN
+  ncnn-vulkan (see above) they become 4x larger.
+- Turn on **Nintendo Village** in the launcher's list, below `upscaled` if you have that. It has a `data/` folder, so
+  it changes after a restart.
+- Seven of the pictures it replaces also hang on other courses, and a texture mod knows a picture only by its pixels. The
+  mod therefore holds a copy of `data/worlds/BAM.big` (182 MB) in which Last Call's own 72 copies differ by one pixel.
+  The game streams that file, so replacing one member of it does nothing.
+- **Verified** (2026-12-30): the American disc (`.rvz`) and a European one (`.iso` and `.rvz`) give the same pictures, and
+  the signs show in the first 35 seconds of a free ride. `tests/nintendo_village_test.py` checks the readers and the BC7
+  encoder on made-up data.
+
+The mod holds pictures from your disc: keep it to yourself.
+
 ## Shop preview on highlight
 
 `tools/shop_preview_mod.py GAME_DIR MODS_DIR` makes `shop-preview` from your own `screens.viv`. On, highlighting a

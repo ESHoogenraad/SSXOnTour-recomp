@@ -267,6 +267,10 @@ source code, make them with the two commands in [docs/MODS.md](docs/MODS.md#maki
   Real-ESRGAN's folder and to `texconv.exe`. It reads most textures straight from your game files, so step 1 is only
   needed for the riders' outfits (`-` in place of `texdump` skips it). See [docs/MODS.md](docs/MODS.md).
 
+- **Nintendo Village**: Last Call with the Nintendo signs of the GameCube version. You make it from your own GameCube disc
+  of SSX On Tour (`.iso` or `.rvz`): `python3 tools/nintendo_village.py <disc> mods`. See
+  [docs/MODS.md](docs/MODS.md#nintendo-village).
+
 ## Play on another computer
 
 The easiest way is to run the setup AppImage there too. You can also copy the folder it installed: it holds the game,

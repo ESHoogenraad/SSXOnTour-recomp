@@ -302,6 +302,8 @@ else()
         add_test(NAME apt_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/apt_test.py)
         # Reading Xbox disc images without extra tools (tools/xiso_extract.py).
         add_test(NAME xiso_extract_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/xiso_extract_test.py)
+        # Nintendo Village from a GameCube disc (tools/nintendo_village.py; needs numpy, else it skips).
+        add_test(NAME nintendo_village_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/nintendo_village_test.py)
         # The setup driver (tools/release/setup_in_container.sh), with a stub podman.
         add_test(NAME setup_driver_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/setup_driver_test.py)
         # The in-game graphics pages, made from the game's Options screen.
