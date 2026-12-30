@@ -3,7 +3,7 @@
 Play SSX On Tour (Xbox, 2005) as a native Linux or Windows program, at up to 4K, with smooth edges and sharp textures. It is
 not an emulator: the game's own code is translated to C on your machine and built into a normal program.
 
-![The same moment of a race at 480p, as on the Xbox, and at 1080p with anti-aliasing, anisotropic filtering and the upscaled textures mod](docs/screenshots/compare-race.jpg)
+![A race on Windows at 3440x1440 with the upscaled textures](docs/screenshots/race-windows.jpg)
 
 **You need your own copy of the game: the North American (NTSC-U) Xbox version**
 ([how to check yours](#which-version-of-the-game)). This repository contains no game code or data. Everything made from your
@@ -30,6 +30,10 @@ What it adds:
 ![The same view with the game's own textures and with the upscaled textures](docs/screenshots/compare-sky.jpg)
 
 ![A rider's shadow with hard edges and with soft player shadows](docs/screenshots/compare-player-shadow.jpg)
+
+The settings menu, over a race that waits:
+
+![The settings menu during a race: draw distance, detail distance, soft player shadows and the mods](docs/screenshots/settings-menu.jpg)
 
 **To play on Windows** you build it yourself, from your own North American Xbox copy. Get this branch, then follow
 [docs/WINDOWS.md](docs/WINDOWS.md):
@@ -87,7 +91,9 @@ Thanks to fedetammaro, to [SSX3-recomp](https://github.com/koenhendriks/SSX3-rec
 
 ### The launcher
 
-<img src="docs/screenshots/launcher.png" alt="The launcher: game files, display settings, Ink & Color, asset mods and controllers" width="420">
+<img src="docs/screenshots/launcher-windows.png" alt="The launcher on Windows: game files, display settings, controllers and the list of mods" width="600">
+
+This is the one on Windows. The one on Linux looks different, but has most of the same settings.
 
 ## What works
 

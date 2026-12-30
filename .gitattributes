@@ -29,3 +29,6 @@ docs/screenshots export-ignore
 # Plain files, so that a release's text can show them
 docs/screenshots/compare-sky.jpg            -filter -diff -merge -text
 docs/screenshots/compare-player-shadow.jpg  -filter -diff -merge -text
+docs/screenshots/race-windows.jpg  -filter -diff -merge -text
+docs/screenshots/settings-menu.jpg  -filter -diff -merge -text
+docs/screenshots/launcher-windows.png  -filter -diff -merge -text
