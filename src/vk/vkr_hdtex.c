@@ -188,6 +188,38 @@ static void default_dir(char *out, size_t n)
     snprintf(out, n, "hd-textures");
 }
 
+/* The mods whose packs are used: the ones the game started with, or hdtex_set_mods'. */
+static char s_mods[MAX_PACKS - 1][128];
+static int s_nmods;
+
+/* Reads the maps of all packs. */
+static void load_packs(void)
+{
+    extern const char *xbox_mods_dir(void);
+    const char *e = getenv("RECOMP_HDTEX");
+    char dir[600];
+    size_t k;
+    int i;
+    for (k = 0; k < s_nmap; k++)
+        free(s_map[k].file);
+    s_nmap = 0;
+    s_npacks = 0;
+    for (i = s_nmods - 1; i >= 0; i--) {
+        snprintf(dir, sizeof dir, "%s/%s/textures", xbox_mods_dir(), s_mods[i]);
+        add_pack(dir);
+    }
+    if (!(e && *e == '0' && !e[1])) {
+        if (e && *e)
+            snprintf(s_hd_dir, sizeof s_hd_dir, "%s", e);
+        else
+            default_dir(s_hd_dir, sizeof s_hd_dir);
+        add_pack(s_hd_dir);
+    }
+    if (!s_npacks)
+        fprintf(stderr, "[HDTEX] no texture packs: the game's own textures\n");
+    finish_map();
+}
+
 static void init(void)
 {
     const char *e;
@@ -201,26 +233,20 @@ static void init(void)
     }
     {
         extern int xbox_mods_count(void);
-        extern const char *xbox_mods_dir(void);
         extern const char *xbox_mods_name(int i);
-        char dir[600];
         int i;
-        for (i = xbox_mods_count() - 1; i >= 0; i--) {
-            snprintf(dir, sizeof dir, "%s/%s/textures", xbox_mods_dir(), xbox_mods_name(i));
-            add_pack(dir);
-        }
+        for (i = 0; i < xbox_mods_count() && s_nmods < MAX_PACKS - 1; i++)
+            snprintf(s_mods[s_nmods++], sizeof s_mods[0], "%s", xbox_mods_name(i));
     }
-    e = getenv("RECOMP_HDTEX");
-    if (!(e && *e == '0' && !e[1])) {
-        if (e && *e)
-            snprintf(s_hd_dir, sizeof s_hd_dir, "%s", e);
-        else
-            default_dir(s_hd_dir, sizeof s_hd_dir);
-        add_pack(s_hd_dir);
-    }
-    if (!s_npacks)
-        fprintf(stderr, "[HDTEX] no texture packs: the game's own textures\n");
-    finish_map();
+    load_packs();
+}
+
+void hdtex_set_mods(const char (*names)[128], int n)
+{
+    init();
+    for (s_nmods = 0; s_nmods < n && s_nmods < MAX_PACKS - 1; s_nmods++)
+        snprintf(s_mods[s_nmods], sizeof s_mods[0], "%s", names[s_nmods]);
+    load_packs();
 }
 
 int hdtex_active(void)

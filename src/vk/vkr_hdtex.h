@@ -4,6 +4,9 @@
 #include <stdint.h>
 #include "vkr.h"
 
+/* From now on the packs of these mods, the last one first, in place of those the game
+ * started with; textures already made stay as they are (vkr_tex_drop_all). */
+void     hdtex_set_mods(const char (*names)[128], int n);
 int      hdtex_active(void);                  /* dump or replacements on */
 uint64_t hdtex_key(const uint32_t *px, uint32_t w, uint32_t h);
 /* Writes the texture at guest address addr, drawn at t_ms (a monotonic clock). */

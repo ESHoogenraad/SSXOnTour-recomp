@@ -13,6 +13,10 @@
  * And soft edges for the riders' shadows, on or off (live_set_soft_shadows,
  * RECOMP_SOFT_SHADOWS).
  *
+ * Below them the asset mods (docs/MODS.md), as in the launcher's list. A mod
+ * with textures only is switched at once (live_set_mods). One with game files
+ * waits for the next start, its textures too: the game has read its files.
+ *
  * The game's side is in ssxot_overrides.c (ssxot_DrawScale, ssxot_LodScale).
  * RECOMP_DRAW_DIST and RECOMP_LOD (percent) set where they start: the launcher
  * hands them over from launcher.ini, and closing the menu saves them there.
@@ -60,12 +64,16 @@ static void from_env(void)
 #include <windows.h>
 #include "sdl_pads.h"
 #include "fb_menu.h"
+#include "launcher/mods_list.h"
 
 extern int xbox_FramebufferKeyPresses(int vk);
 extern int xbox_FramebufferKeyDown(int vk);
 extern void xbox_InputSetBlocked(int on);
 extern int ssx3_InGame(void);
 extern int ssx3_InGameMenuUp(void);
+extern int xbox_mods_count(void);
+extern const char *xbox_mods_dir(void);
+extern const char *xbox_mods_name(int i);
 
 /* most, line, tricky: launcher.c has the same. The course is loaded to about 167% of the
  * game's own draw distance: from about there on there is nothing more to see. */
@@ -74,9 +82,47 @@ static const struct { const char *label, *key; volatile int *pct; int most, line
     {"Detail distance (LOD)", "lod", &s_lod, 350, 200, 300},
 };
 #define SLIDERS ((int)(sizeof k_rows / sizeof k_rows[0]))
-#define ROWS (SLIDERS + 1)              /* the soft shadows come last */
+#define SETTINGS (SLIDERS + 1)          /* the soft shadows come last */
 
 static int s_open, s_sel;
+
+/* The mods, read each time the menu opens. */
+static ModEntry s_mods[MODS_LIST_MAX];
+static int s_nmods, s_mods_changed;
+
+static int mod_has_files(const ModEntry *m)
+{
+    char path[1200];
+    DWORD a;
+    snprintf(path, sizeof path, "%s/%s/data", xbox_mods_dir(), m->name);
+    a = GetFileAttributesA(path);
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+static int mod_at_start(const ModEntry *m)
+{
+    int i;
+    for (i = 0; i < xbox_mods_count(); i++)
+        if (!_stricmp(xbox_mods_name(i), m->name))
+            return 1;
+    return 0;
+}
+
+static void mod_set(ModEntry *m, int on)
+{
+    static char names[MODS_LIST_MAX][128];
+    int i, n = 0;
+    if (m->on == on)
+        return;
+    m->on = on;
+    s_mods_changed = 1;
+    if (mod_has_files(m))
+        return;
+    for (i = 0; i < s_nmods; i++)
+        if (mod_has_files(&s_mods[i]) ? mod_at_start(&s_mods[i]) : s_mods[i].on)
+            snprintf(names[n++], sizeof names[0], "%s", s_mods[i].name);
+    live_set_mods(names, n);
+}
 
 /* Into the launcher's file, so that the next start and the launcher have them.
  * A game started without the launcher has no file. */
@@ -84,7 +130,14 @@ static void save(void)
 {
     const char *ini = getenv("RECOMP_SETTINGS_INI");
     int i;
-    for (i = 0; ini && *ini && i < ROWS; i++) {
+    if (s_mods_changed) {
+        s_mods_changed = 0;
+        for (i = 0; i < s_nmods; i++)
+            log_msg(LOG_INFO, "F1MENU", "mod %s: %s", s_mods[i].name, s_mods[i].on ? "on" : "off");
+        if (!mods_list_save(xbox_mods_dir(), s_mods, s_nmods))
+            log_msg(LOG_WARN, "F1MENU", "the mods are not saved: %s/load-order.txt cannot be written", xbox_mods_dir());
+    }
+    for (i = 0; ini && *ini && i < SETTINGS; i++) {
         const char *key = i < SLIDERS ? k_rows[i].key : "soft_shadows";
         char b[16];
         snprintf(b, sizeof b, "%d", i < SLIDERS ? *k_rows[i].pct : s_soft);
@@ -96,12 +149,14 @@ static void save(void)
 static void show(void)
 {
     FbMenu m;
-    int i;
+    int i, first = 0, room = FB_MENU_ROWS - SETTINGS;       /* the first mod shown, and how many fit */
     memset(&m, 0, sizeof m);
     snprintf(m.title, sizeof m.title, "Settings");
     snprintf(m.help, sizeof m.help, "Up/Down choose    Left/Right change    F1 close");
-    m.n = ROWS;
-    m.selected = s_sel;
+    if (s_sel - SETTINGS >= room)
+        first = s_sel - SETTINGS - room + 1;
+    m.n = SETTINGS + (s_nmods < room ? s_nmods : room);
+    m.selected = s_sel - first;
     for (i = 0; i < SLIDERS; i++) {
         int v = *k_rows[i].pct;
         snprintf(m.row[i].label, sizeof m.row[i].label, "%s", k_rows[i].label);
@@ -116,6 +171,15 @@ static void show(void)
     snprintf(m.row[i].label, sizeof m.row[i].label, "Soft player shadows");
     snprintf(m.row[i].value, sizeof m.row[i].value, "%s", s_soft ? "On" : "Off");
     m.row[i].slider = -1.0f;
+    for (i = SETTINGS; i < m.n; i++) {
+        const ModEntry *e = &s_mods[first + i - SETTINGS];
+        const char *end = strstr(e->label, ": ");           /* what it does comes after the name */
+        snprintf(m.row[i].label, sizeof m.row[i].label, "%.*s", end ? (int)(end - e->label) : (int)sizeof e->label, e->label);
+        snprintf(m.row[i].value, sizeof m.row[i].value, "%s", e->on ? "On" : "Off");
+        m.row[i].slider = -1.0f;
+        if (i == m.selected && mod_has_files(e))
+            snprintf(m.warning, sizeof m.warning, "Changes after a restart");
+    }
     xbox_FramebufferMenu(&m);
 }
 
@@ -177,15 +241,24 @@ static DWORD WINAPI menu_thread(LPVOID unused)
             closing = 0;
             xbox_InputSetBlocked(1);
             s_frozen = ssx3_InGame() && !ssx3_InGameMenuUp();
+            s_nmods = mods_list_scan(xbox_mods_dir(), s_mods, MODS_LIST_MAX);
+            if (s_sel >= SETTINGS + s_nmods)
+                s_sel = 0;
             show();
             log_msg(LOG_INFO, "F1MENU", s_frozen ? "opened, the race waits" : "opened");
         } else if (s_open) {
             int d = n[K_DOWN] - n[K_UP], s = n[K_RIGHT] - n[K_LEFT];
             if (d) {
-                s_sel = ((s_sel + d) % ROWS + ROWS) % ROWS;
+                int rows = SETTINGS + s_nmods;
+                s_sel = ((s_sel + d) % rows + rows) % rows;
                 changed = 1;
             }
-            if (s_sel == SLIDERS && (s || n[K_MIN] || n[K_MAX])) {
+            if (s_sel >= SETTINGS) {
+                if (s || n[K_MIN] || n[K_MAX]) {
+                    mod_set(&s_mods[s_sel - SETTINGS], s > 0 || (!s && n[K_MAX]));
+                    changed = 1;
+                }
+            } else if (s_sel == SLIDERS && (s || n[K_MIN] || n[K_MAX])) {
                 s_soft = s > 0 || (!s && n[K_MAX]);     /* right, End: on; left, Home: off */
                 live_set_soft_shadows(s_soft);
                 changed = 1;

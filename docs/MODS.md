@@ -33,6 +33,10 @@ mods/
   shadow, the pillarbox frame and other surfaces redrawn every frame, **Observed** in the user's collect run).
   The enabled mods' packs come before the HD pack, in the same order as the files; `RECOMP_HDTEX=0` turns off only
   the HD pack.
+- **While playing** (Windows): the F1 menu lists the same mods, On or Off. A mod with only `textures/` changes at
+  once, in a race too: the maps are read again and every texture is made anew. A mod with a `data/` folder changes
+  after a restart, with its textures, since the game has already read its files. The order is the launcher's. Closing
+  the menu writes `load-order.txt`.
 - The session log says which mods are on (`[SETTINGS] asset mods: ...`); `xbox_kernel.log` names each file a mod
   replaced, once.
 

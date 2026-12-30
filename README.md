@@ -193,7 +193,8 @@ include the newest log when you report a problem.
 
 ## Optional mods
 
-Mods are folders in `mods/`. Turn them on and set their order in the launcher's **Asset mods** list.
+Mods are folders in `mods/`. Turn them on and set their order in the launcher's **Asset mods** list. On Windows the
+F1 menu switches them too: textures at once while you play, other mods after a restart.
 [docs/MODS.md](docs/MODS.md) has the details, and how to make your own.
 
 The setup AppImage makes the first two from your game files, and turns the graphics menu on. If you built from the

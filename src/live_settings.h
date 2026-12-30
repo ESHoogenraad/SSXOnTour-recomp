@@ -14,6 +14,7 @@ int  live_result(VkrSettings *now);
 void live_set_aspect(const char *value);   /* "auto" (the window's shape), "16:9", "21:9", "32:9", "0" */
 void live_set_hud_edges(int on);
 void live_set_soft_shadows(int on);        /* the riders' */
+void live_set_mods(const char (*names)[128], int n);    /* whose textures to use, a later one wins */
 int  live_msaa_ok(int samples);             /* what the GPU can do */
 float live_max_aniso(void);                 /* 1 = none */
 #else                                       /* only the software renderer: nothing can change */
@@ -22,6 +23,7 @@ static inline int live_result(VkrSettings *now) { *now = (VkrSettings){0}; retur
 static inline void live_set_aspect(const char *value) { (void)value; }
 static inline void live_set_hud_edges(int on) { (void)on; }
 static inline void live_set_soft_shadows(int on) { (void)on; }
+static inline void live_set_mods(const char (*names)[128], int n) { (void)names; (void)n; }
 static inline int live_msaa_ok(int samples) { return samples == 1; }
 static inline float live_max_aniso(void) { return 1.0f; }
 #endif

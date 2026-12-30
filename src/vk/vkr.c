@@ -205,6 +205,7 @@ struct VkrContext {
     pthread_mutex_t lock;           /* fr[].busy */
     pthread_cond_t freed;
     uint32_t tex_gen;               /* bumped when every texture is freed */
+    int tex_drop;                   /* vkr_tex_drop_all */
     VkrTex **dead;                  /* out of the cache, still to be freed (tex_free_dead) */
     uint32_t ndead, capdead;
     uint64_t dead_bytes;
@@ -1804,6 +1805,11 @@ static void free_target(VkrContext *c)
     }
 }
 
+void vkr_tex_drop_all(VkrContext *c)
+{
+    c->tex_drop = 1;
+}
+
 uint32_t vkr_tex_generation(VkrContext *c)
 {
     return c->tex_gen;
@@ -1894,12 +1900,13 @@ static void tex_free_all(VkrContext *c)
     c->hidx = NULL; c->hcap = 0;
 }
 
-/* Drop the cache when it grew too large, once nothing is in flight. Between
+/* Drop the cache when it grew too large, or when asked to, once nothing is in flight. Between
  * frames only: a frame's images draw with its textures again. */
 static void tex_purge_due(VkrContext *c)
 {
-    if (c->tex_bytes <= (768ull << 20))
+    if (!c->tex_drop && c->tex_bytes <= (768ull << 20))
         return;
+    c->tex_drop = 0;
     vkDeviceWaitIdle(c->dev);
     tex_free_all(c);
 }
