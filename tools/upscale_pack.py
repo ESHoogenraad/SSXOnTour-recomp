@@ -245,6 +245,10 @@ def extract(data, dumps, out):
 PARTS = ("torso", "legs", "face", "hats", "foot", "hand")
 
 
+# The model draws faults into these: the game keeps its own.
+FAULTY = ("1bd88fad62bd5760", "078024546eb0160d", "3317f9314cfb6907")
+
+
 def group(v):
     place = v[3][0]
     if place == "dump":
@@ -540,6 +544,8 @@ def main():
         sys.exit(f"no textures in {o.game}")
     with open(work + "/found.json", "w") as f:
         json.dump(found, f)
+    for key in FAULTY:
+        found.pop(key, None)
     print("2/5 the skies, 8x", flush=True)
     rest = set(skies(esr, work, found))
     todo = {k: v for k, v in found.items() if wanted(v) and (group(v) != "sky" or k in rest)}

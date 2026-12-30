@@ -84,7 +84,7 @@ model, menus and drawings through the anime model. Everything becomes 4x, except
   original's colours back and a little grain. Courses and the menus' paper stay 4x and are mixed half and half with a
   plain enlargement, because the model draws hard cracks in the snow.
 - light maps (many small smooth patches in one picture), pictures of 8 pixels or less, and results that do not look like the
-  original when shrunk back (film grain, dust): the game keeps its own.
+  original when shrunk back (film grain, dust), and three pictures the model draws faults into: the game keeps its own.
 
 In `mods/load-order.txt` put `upscaled` above mods that change single pictures, such as other button icons: a later line
 wins, and the pack holds those pictures too.
