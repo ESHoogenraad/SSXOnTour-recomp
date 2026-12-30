@@ -142,7 +142,7 @@ static int read_xbe(const char *path, unsigned *title_id, unsigned *entry, char 
     unsigned char hdr[0x180], cert[0xA0];
     unsigned base, cert_va;
     FILE *f = fopen(path, "rb");
-    int i;
+    int i, k = 0;
     if (!f)
         return 0;
     if (fread(hdr, 1, sizeof hdr, f) != sizeof hdr || memcmp(hdr, "XBEH", 4)) {
@@ -163,9 +163,10 @@ static int read_xbe(const char *path, unsigned *title_id, unsigned *entry, char 
         unsigned short c = (unsigned short)(cert[0xC + i * 2] | cert[0xD + i * 2] << 8);
         if (!c)
             break;
-        name[i] = c < 128 ? (char)c : '?';
+        if (c < 128)                    /* the (TM) sign is left out */
+            name[k++] = (char)c;
     }
-    name[i] = 0;
+    name[k] = 0;
     return 1;
 }
 
