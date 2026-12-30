@@ -204,7 +204,9 @@ static int check_game(const char *dir, char *msg, size_t n)
                  "). docs/BRINGUP.md says what a port to it involves.");
         return 0;
     }
-    snprintf(msg, n, "Found %s (" SSX3_BUILD_NAME "). Ready to play.", name);
+    snprintf(xbe, sizeof xbe, "%s\\%s", s_dir, GAME_EXE);
+    snprintf(msg, n, file_exists(xbe) ? "Found %s (" SSX3_BUILD_NAME "). Ready to play."
+             : "Found %s (" SSX3_BUILD_NAME "), but " GAME_EXE " is not next to the launcher.", name);
     return 1;
 }
 
@@ -544,7 +546,8 @@ static void play(void)
     snprintf(exe, sizeof exe, "%s\\%s", s_dir, GAME_EXE);
     if (!file_exists(exe)) {
         MessageBoxA(s_wnd, GAME_EXE " was not found next to the launcher.\n"
-                    "Keep launcher.exe in the same folder as " GAME_EXE ".",
+                    "This is only the launcher: you build the game yourself from your own copy (docs/WINDOWS.md).\n"
+                    "Then put launcher.exe in the build folder, next to " GAME_EXE ".",
                     "SSX On Tour", MB_ICONERROR);
         return;
     }
