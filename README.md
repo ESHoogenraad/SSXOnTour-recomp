@@ -1,13 +1,46 @@
-# SSX On Tour for Linux
+# SSX On Tour for Linux and Windows
 
-Play SSX On Tour (Xbox, 2005) as a native Linux program, at up to 4K, with smooth edges and sharp textures. It is
-not an emulator: the game's own code is translated to C on your machine and built into a normal Linux program.
+Play SSX On Tour (Xbox, 2005) as a native Linux or Windows program, at up to 4K, with smooth edges and sharp textures. It is
+not an emulator: the game's own code is translated to C on your machine and built into a normal program.
 
 ![The same moment of a race at 480p, as on the Xbox, and at 1080p with anti-aliasing, anisotropic filtering and the upscaled textures mod](docs/screenshots/compare-race.jpg)
 
 **You need your own copy of the game: the North American (NTSC-U) Xbox version**
 ([how to check yours](#which-version-of-the-game)). This repository contains no game code or data. Everything made from your
 copy (the translated code, the program, texture packs) stays on your machine; please don't share it.
+
+## This fork
+
+This is [fedetammaro's SSX On Tour project](https://github.com/fedetammaro/SSXOnTour-recomp) with a Windows version and
+some extras. All credit for the port itself goes there. I offer the parts back as pull requests
+([#42](https://github.com/fedetammaro/SSXOnTour-recomp/pull/42),
+[#43](https://github.com/fedetammaro/SSXOnTour-recomp/pull/43), more to follow), so this fork is just a bit ahead.
+
+What it adds:
+
+- **Windows version:** build scripts, a launcher, and controllers (tested with a DualSense over USB).
+- **60 frames a second in events** instead of 30, and up to 240 on Windows, with fewer dips.
+- **Widescreen and picture fixes:** the HUD stays together, the moon stays in the sky, and the boost blur no longer smears
+  the score.
+- **Settings menu in the game** (Windows): F1, or Back + Start on a controller. Change draw distance, detail distance (LOD)
+  and soft player shadows, and switch mods, while you play.
+- **Mods list in the Windows launcher.**
+- **A script for upscaled textures on Windows**, made from your own copy of the game. See [docs/MODS.md](docs/MODS.md).
+
+![The same view with the game's own textures and with the upscaled textures](docs/screenshots/compare-sky.jpg)
+
+![A rider's shadow with hard edges and with soft player shadows](docs/screenshots/compare-player-shadow.jpg)
+
+**To play on Windows** you build it yourself, from your own North American Xbox copy. Get this branch, then follow
+[docs/WINDOWS.md](docs/WINDOWS.md):
+
+    git clone -b everything https://github.com/ESHoogenraad/SSXOnTour-recomp.git ssxot-recomp
+
+On Linux the new parts compile and pass the tests, but I have not played them there yet.
+
+Thanks to fedetammaro, to [SSX3-recomp](https://github.com/koenhendriks/SSX3-recomp) for most of the Windows parts, to
+[xenophobentx/xboxrecomp](https://github.com/xenophobentx/xboxrecomp) for the frame timing, and to AmarilloNL's
+[ssx3-recomp](https://github.com/AmarilloNL/ssx3-recomp) for ideas. Made with [Claude Code](https://claude.com/claude-code).
 
 ## What you get
 

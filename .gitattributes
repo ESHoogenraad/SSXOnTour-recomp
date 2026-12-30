@@ -25,3 +25,7 @@ patches/xboxrecomp-local.patch -text
 
 # Not in git archive (the AppImage bundle): the README's game screenshots
 docs/screenshots export-ignore
+
+# Plain files, so that a release's text can show them
+docs/screenshots/compare-sky.jpg            -filter -diff -merge -text
+docs/screenshots/compare-player-shadow.jpg  -filter -diff -merge -text
