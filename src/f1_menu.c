@@ -1,6 +1,6 @@
 /*
  * The F1 menu: settings to change while the game runs. F1, or Back + Start on a
- * controller, opens and closes it. Two sliders for now, from 50% (for slow PCs).
+ * controller, opens and closes it. Two sliders, from 50% (for slow PCs).
  * A grey line marks the game's own 100%; from the orange line on it is hardly
  * worth its cost, from the red one it is tricky, and the menu says so:
  *
@@ -10,6 +10,9 @@
  *   Detail distance up to 350%, lines at 250% and 300%: how far away the slope keeps
  *                   its fine shape and the riders theirs (the game's LOD)
  *
+ * And soft edges for the riders' shadows, on or off (live_set_soft_shadows,
+ * RECOMP_SOFT_SHADOWS).
+ *
  * The game's side is in ssxot_overrides.c (ssxot_DrawScale, ssxot_LodScale).
  * RECOMP_DRAW_DIST and RECOMP_LOD (percent) set where they start: the launcher
  * hands them over from launcher.ini, and closing the menu saves them there.
@@ -18,12 +21,15 @@
  * its steps are left out, its drawing goes on (sub_000DE4F0's override), so the
  * sliders show their effect on the same view. The pause menu would cover it.
  */
+#include "live_settings.h"
 #include "log.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 static volatile int s_draw = 100, s_lod = 100;          /* percent */
+
+static int s_soft;                                      /* soft shadows */
 
 static volatile int s_frozen;
 int ssxot_F1Frozen(void) { return s_frozen; }           /* 1 = leave the race's steps out */
@@ -46,6 +52,8 @@ static void from_env(void)
     if (e && *e) s_draw = env_pct(e);
     e = getenv("RECOMP_LOD");
     if (e && *e) s_lod = env_pct(e);
+    e = getenv("RECOMP_SOFT_SHADOWS");
+    s_soft = e && atoi(e);
 }
 
 #ifdef _WIN32
@@ -65,7 +73,8 @@ static const struct { const char *label, *key; volatile int *pct; int most, line
     {"Draw distance", "draw_distance", &s_draw, 350, 150, 200},
     {"Detail distance (LOD)", "lod", &s_lod, 350, 250, 300},
 };
-#define ROWS ((int)(sizeof k_rows / sizeof k_rows[0]))
+#define SLIDERS ((int)(sizeof k_rows / sizeof k_rows[0]))
+#define ROWS (SLIDERS + 1)              /* the soft shadows come last */
 
 static int s_open, s_sel;
 
@@ -76,10 +85,11 @@ static void save(void)
     const char *ini = getenv("RECOMP_SETTINGS_INI");
     int i;
     for (i = 0; ini && *ini && i < ROWS; i++) {
+        const char *key = i < SLIDERS ? k_rows[i].key : "soft_shadows";
         char b[16];
-        snprintf(b, sizeof b, "%d", *k_rows[i].pct);
-        if (!WritePrivateProfileStringA("launcher", k_rows[i].key, b, ini))
-            log_msg(LOG_WARN, "F1MENU", "%s not saved (error %lu)", k_rows[i].key, GetLastError());
+        snprintf(b, sizeof b, "%d", i < SLIDERS ? *k_rows[i].pct : s_soft);
+        if (!WritePrivateProfileStringA("launcher", key, b, ini))
+            log_msg(LOG_WARN, "F1MENU", "%s not saved (error %lu)", key, GetLastError());
     }
 }
 
@@ -92,7 +102,7 @@ static void show(void)
     snprintf(m.help, sizeof m.help, "Up/Down choose    Left/Right change    F1 close");
     m.n = ROWS;
     m.selected = s_sel;
-    for (i = 0; i < ROWS; i++) {
+    for (i = 0; i < SLIDERS; i++) {
         int v = *k_rows[i].pct;
         snprintf(m.row[i].label, sizeof m.row[i].label, "%s", k_rows[i].label);
         snprintf(m.row[i].value, sizeof m.row[i].value, "%d%%", v);
@@ -103,6 +113,9 @@ static void show(void)
         if (i == s_sel && v >= k_rows[i].line)
             snprintf(m.warning, sizeof m.warning, "%s", v >= k_rows[i].tricky ? "Tricky!!" : "Minimal visual difference");
     }
+    snprintf(m.row[i].label, sizeof m.row[i].label, "Soft shadows");
+    snprintf(m.row[i].value, sizeof m.row[i].value, "%s", s_soft ? "On" : "Off");
+    m.row[i].slider = -1.0f;
     xbox_FramebufferMenu(&m);
 }
 
@@ -158,7 +171,7 @@ static DWORD WINAPI menu_thread(LPVOID unused)
             closing = 1;
             xbox_FramebufferMenu(NULL);
             save();
-            log_msg(LOG_INFO, "F1MENU", "closed: draw distance %d%%, LOD %d%%", s_draw, s_lod);
+            log_msg(LOG_INFO, "F1MENU", "closed: draw distance %d%%, LOD %d%%, soft shadows %s", s_draw, s_lod, s_soft ? "on" : "off");
         } else if (!s_open && n[K_TOGGLE]) {
             s_open = 1;
             closing = 0;
@@ -172,12 +185,16 @@ static DWORD WINAPI menu_thread(LPVOID unused)
                 s_sel = ((s_sel + d) % ROWS + ROWS) % ROWS;
                 changed = 1;
             }
-            if (s) {
+            if (s_sel == SLIDERS && (s || n[K_MIN] || n[K_MAX])) {
+                s_soft = s > 0 || (!s && n[K_MAX]);     /* right, End: on; left, Home: off */
+                live_set_soft_shadows(s_soft);
+                changed = 1;
+            } else if (s) {
                 volatile int *p = k_rows[s_sel].pct;
                 *p = clamp_pct(*p + s * PCT_STEP, k_rows[s_sel].most);
                 changed = 1;
             }
-            if (n[K_MIN] || n[K_MAX]) {             /* Home: the game's own; End: all the way */
+            if (s_sel < SLIDERS && (n[K_MIN] || n[K_MAX])) {             /* Home: the game's own; End: all the way */
                 *k_rows[s_sel].pct = n[K_MAX] ? k_rows[s_sel].most : PCT_GAME;
                 changed = 1;
             }
