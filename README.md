@@ -52,7 +52,7 @@ On Linux the new parts compile and pass the tests, but I have not played them th
 - Mirror mode: every course mirrored left to right.
 - Frame rates above 60 and the settings menu on Linux.
 
-Thanks to fedetammaro, to [SSX3-recomp](https://github.com/koenhendriks/SSX3-recomp) for most of the Windows parts, to
+Thanks to fedetammaro and Raajik for the port this fork is based on, to [SSX3-recomp](https://github.com/koenhendriks/SSX3-recomp) for most of the Windows parts, to
 [xenophobentx/xboxrecomp](https://github.com/xenophobentx/xboxrecomp) for the frame timing, and to AmarilloNL's
 [ssx3-recomp](https://github.com/AmarilloNL/ssx3-recomp) for ideas. Made with [Claude Code](https://claude.com/claude-code).
 
@@ -305,10 +305,16 @@ fixes are offered to it ([#266](https://github.com/sp00nznet/xboxrecomp/pull/266
 
 ## Credits
 
+- [fedetammaro/SSXOnTour-recomp](https://github.com/fedetammaro/SSXOnTour-recomp): the project this fork is based on, and
+  the port itself. Thank you!
+- [Raajik/SSXOnTour-recomp](https://github.com/Raajik/SSXOnTour-recomp): got SSX On Tour running first. That work is in the
+  project above. Thank you too!
 - [sp00nznet/xboxrecomp](https://github.com/sp00nznet/xboxrecomp): the recompiler and runtime this rests on.
 - [koenhendriks/SSX3-recomp](https://github.com/koenhendriks/SSX3-recomp) and its contributors: the project this
   one was copied from, with its renderer, launcher and toolkit work.
 - [xemu](https://github.com/xemu-project/xemu): the reference for the Xbox GPU and audio hardware.
+- [xenophobentx/xboxrecomp](https://github.com/xenophobentx/xboxrecomp): the frame timing in this fork.
+- [AmarilloNL/ssx3-recomp](https://github.com/AmarilloNL/ssx3-recomp): ideas for widescreen and the frame rates above 60.
 
 ## License
 
