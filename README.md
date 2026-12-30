@@ -1,7 +1,7 @@
-# SSX On Tour for Linux
+# SSX On Tour for Linux and Windows
 
-Play SSX On Tour (Xbox, 2005) as a native Linux program, at up to 4K, with smooth edges and sharp textures. It is
-not an emulator: the game's own code is translated to C on your machine and built into a normal Linux program.
+Play SSX On Tour (Xbox, 2005) as a native Linux or Windows program, at up to 4K, with smooth edges and sharp textures.
+It is not an emulator: the game's own code is translated to C on your machine and built into a normal program.
 
 ![The same moment of a race at 480p, as on the Xbox, and at 1080p with anti-aliasing, anisotropic filtering and the upscaled textures mod](docs/screenshots/compare-race.jpg)
 
@@ -54,6 +54,8 @@ loading. Tested on:
 
 - **Steam Deck**: in Game Mode, fullscreen on its 16:10 screen and on an external monitor.
 - **Fedora 44** with an AMD RX 6800 XT.
+- **Windows** (new): a laptop with a Ryzen 5 5500U and its built-in graphics, and a desktop with a GeForce RTX 4090.
+  Not tried there yet: a whole Tour, Intel graphics, Xbox controllers, controllers over Bluetooth, and rumble.
 
 The crash while a level loads, the clicks in the sound and the wrong Trick-Off results of earlier builds are fixed.
 
@@ -61,15 +63,16 @@ Not supported yet:
 
 - **Other regions.** Only the North American (NTSC-U) version works. Another version has its code at other addresses
   and is refused; [docs/BRINGUP.md](docs/BRINGUP.md) explains what a port to it involves.
-- **Windows, macOS, browser.** Linux x86-64 only. (The Windows and WebAssembly builds this project inherited have not
-  been tried with this game.)
+- **A ready-made setup for Windows.** The setup AppImage is for Linux; on Windows you build from the source code.
+- **macOS, browser.** (The WebAssembly build this project inherited has not been tried with this game.)
 
 ## Get started
 
-First check that you have the [right version of the game](#which-version-of-the-game). Then pick one of two ways:
+First check that you have the [right version of the game](#which-version-of-the-game). Then pick one of three ways:
 
-- [Steam Deck and beginners](#steam-deck-and-beginners): download one file and press Build.
-- [From the source code](#from-the-source-code): for those who have, or want, the build tools.
+- [Steam Deck and beginners](#steam-deck-and-beginners) (Linux): download one file and press Build.
+- [From the source code on Linux](#from-the-source-code-on-linux): for those who have, or want, the build tools.
+- [From the source code on Windows](#from-the-source-code-on-windows).
 
 ### Which version of the game
 
@@ -86,7 +89,8 @@ Copy it off your own disc, as one of:
   `default.xbe`, keep it there: that is the untouched file, and the setup uses it.
 
 The setup checks the version before it builds anything, and tells you if yours is a different one. To check it yourself,
-compare your file with the ones this project was made from (`sha256sum <file>` prints the SHA-256):
+compare your file with the ones this project was made from (`sha256sum <file>`, or `Get-FileHash <file>` in
+PowerShell, prints the SHA-256):
 
 | File | Size in bytes | Hashes |
 | --- | --- | --- |
@@ -128,7 +132,7 @@ press **Update**: your settings, mod order and saves stay.
 **To free space afterwards,** you can delete `~/.cache/ssxot-setup` and run
 `podman rmi registry.gitlab.steamos.cloud/steamrt/sniper/sdk`. The next update downloads the build tools again.
 
-### From the source code
+### From the source code on Linux
 
 ```bash
 git clone https://github.com/fedetammaro/SSXOnTour-recomp.git ssxot-recomp
@@ -145,7 +149,25 @@ build-linux/launcher      # the settings window, then press Play
 tools/play.sh             # or start the game straight away
 ```
 
+### From the source code on Windows
+
+You need Windows 10 or 11 (x64), Visual Studio 2022 with the C++ workload, the Vulkan SDK 1.4 or newer, git and Python.
+Clone the repository, put `default.xbe` and `data\` in its `game\` folder (make it if needed), then run the scripts:
+
+```bat
+git clone https://github.com/fedetammaro/SSXOnTour-recomp.git ssxot-recomp
+cd ssxot-recomp
+rem now put your game files in game\
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
+powershell -ExecutionPolicy Bypass -File scripts\regen.ps1
+tools\build.bat
+```
+
+Then start `build\launcher.exe`. [docs/WINDOWS.md](docs/WINDOWS.md) has the details, and what to do with an `.iso` file.
+
 ## Playing
+
+The `tools/play.sh` commands below are for Linux. On Windows, use the launcher.
 
 **Controllers:** plug them in before you press Play. Any controller SDL supports works.
 
@@ -159,10 +181,11 @@ tools/play.sh             # or start the game straight away
 | Numpad 8 4 2 6 | Left stick | I J K L | Right stick |
 | F11 or Alt+Enter | Fullscreen | | |
 
-**Saves** go to `~/.local/share/xboxrecomp/UDATA/45410082/`.
+**Saves** go to `~/.local/share/xboxrecomp/UDATA/45410082/`, on Windows to
+`%LOCALAPPDATA%\xboxrecomp\UDATA\45410082\`.
 
-**Fullscreen:** on by default in the launcher ("Fullscreen"); F11 or Alt+Enter switches in the game. `tools/play.sh`
-starts in a window unless you set `RECOMP_FULLSCREEN=1`.
+**Fullscreen:** on by default in the Linux launcher and off in the Windows one ("Fullscreen"); F11 or
+Alt+Enter switches in the game. `tools/play.sh` starts in a window unless you set `RECOMP_FULLSCREEN=1`.
 
 **Widescreen:** "Aspect ratio" in the launcher. Auto follows your monitor, then the window's shape when you resize
 it; "4:3 (original)" turns it off. Without the launcher: `RECOMP_WIDESCREEN=16:9 tools/play.sh` (or `21:9`, `32:9`,
@@ -176,7 +199,8 @@ include the newest log when you report a problem.
 
 ## Optional mods
 
-Mods are folders in `mods/`. Turn them on and set their order in the launcher's **Asset mods** list.
+Mods are folders in `mods/`. Turn them on and set their order in the launcher's **Asset mods** list. The
+Windows launcher has no such list: write the folder names in `mods\load-order.txt`.
 [docs/MODS.md](docs/MODS.md) has the details, and how to make your own.
 
 The setup AppImage makes the first two from your game files, and turns the graphics menu on. If you built from the
@@ -187,7 +211,7 @@ source code, make them with the two commands in [docs/MODS.md](docs/MODS.md#maki
 - **Shop preview**: in the Barber, Clothing and Gear shops, highlighting an entry shows its first item on your rider
   straight away. Nothing is bought or equipped, and B puts your old look back.
 - **Upscaled textures**: the game's textures, upscaled 4x with Real-ESRGAN. You make the pack yourself, from your own
-  copy, and you need this repository for it:
+  copy, and you need this repository for it. The steps are for Linux:
   1. Collect the textures: start `Play and collect textures.sh` in the installed folder (or
      `RECOMP_TEX_DUMP=texdump/ tools/play.sh` in this repository) and visit everything you want covered (menus,
      courses, riders). Each texture the game shows is saved to `texdump/`.
@@ -197,14 +221,14 @@ source code, make them with the two commands in [docs/MODS.md](docs/MODS.md#maki
      the paths of your `texdump` and `mods` folders. Add `realesrgan-x4plus` at the end for the general model; the
      default anime model is sharpest on menus and text.
 
-## Play on another computer
+## Play on another Linux computer
 
 The easiest way is to run the setup AppImage there too. You can also copy the folder it installed: it holds the game,
 its libraries and the start scripts, and needs only glibc 2.29 or newer and a Vulkan 1.3 driver. It holds your game files as well, so keep it to
 yourself. To make the same folder from the source code, see
 [docs/LINUX.md](docs/LINUX.md#one-folder-for-another-linux-machine).
 
-## Building by hand
+## Building by hand on Linux
 
 `scripts/linux-setup.sh` does the following:
 
@@ -233,6 +257,8 @@ fixes are offered to it ([#266](https://github.com/sp00nznet/xboxrecomp/pull/266
 - [sp00nznet/xboxrecomp](https://github.com/sp00nznet/xboxrecomp): the recompiler and runtime this rests on.
 - [koenhendriks/SSX3-recomp](https://github.com/koenhendriks/SSX3-recomp) and its contributors: the project this
   one was copied from, with its renderer, launcher and toolkit work.
+- [ESHoogenraad](https://github.com/ESHoogenraad): the Windows version, with its build scripts, launcher and controller
+  support ([#42](https://github.com/fedetammaro/SSXOnTour-recomp/pull/42)).
 - [xemu](https://github.com/xemu-project/xemu): the reference for the Xbox GPU and audio hardware.
 
 ## License

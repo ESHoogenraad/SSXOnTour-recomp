@@ -4,7 +4,7 @@ A mod is a folder in `mods/`, next to `hd-textures/` (the game's working directo
 elsewhere). Turn mods on and order them in the launcher's **Asset mods** list, or by hand in
 `mods/load-order.txt`: one folder name per line, `#` starts a comment, and a **later line wins** when two mods
 change the same file. A mod that is not listed is off. The launcher rewrites this file when you press Play, so
-comments in it do not survive that.
+comments in it do not survive that. The Windows launcher has no Asset mods list: there, edit the file by hand.
 
 ```text
 mods/
@@ -41,7 +41,8 @@ Mods ship only their own work: no files from the game.
 ## Making the included mods
 
 The setup AppImage makes `graphics-menu` and `shop-preview` by itself. In a clone, make them from your own game files,
-then turn them on in the launcher:
+then turn them on in the launcher (on Windows: `python` instead of
+`python3`, and `mods\load-order.txt` instead of the launcher):
 
 ```bash
 python3 tools/graphics_menu_mod.py game mods
@@ -100,6 +101,7 @@ shipped entries as before; `tests/graphics_menu_mod_test.py`, `tests/gfx_menu_te
   skipped.
 - The renderer takes a change between two frames, about 50 ms after the last step (`src/live_settings.h`). One it
   refuses goes back to the old value and is not saved.
-- Started without the launcher (no `RECOMP_SETTINGS_INI`), changes last until the game ends; the log says so.
+- Started without the launcher (no `RECOMP_SETTINGS_INI`), changes last until the game ends; the log says so. AUTO
+  resolution is then the monitor's height on Windows and 1080 on Linux.
 - `tools/apt.py` reads and edits the menu movies. The loader rewrites records in place, so nothing may be shared
   between two users; `Movie.check()` looks for that.

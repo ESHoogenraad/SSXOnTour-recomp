@@ -8,3 +8,4 @@
 - `MODS.md`: asset mods, texture packs, and the mods made for this game.
 - `VULKAN.html`: the Vulkan renderer. Inherited; applies, though it says SSX 3.
 - `WEB.md`: the WebAssembly build. Inherited from SSX3-recomp and not tried with this game.
+- `WINDOWS.md`: building and running on Windows, what was tried there, and how it differs from Linux.

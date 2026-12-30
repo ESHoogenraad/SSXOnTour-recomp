@@ -10,6 +10,9 @@ Read README.md (build steps) and docs/BRINGUP.md (addresses, problems found, too
 - Regen after a change to `src/ssxot_overrides.c`: `scripts/regen.sh lift` (about a minute). After a seed change:
   `scripts/regen.sh` (about 5 minutes). Write overrides out as `void sub_XXXXXXXX(void)`: the lifter does not see
   functions defined through macros.
+- Windows (docs/WINDOWS.md): `scripts/setup.ps1` and `scripts/regen.ps1` are the twins of the `.sh` scripts, and
+  `tools/build.bat` builds. Change both twins together. The Windows launcher is `src/launcher/launcher.c`, the Linux one
+  `launcher_sdl.c`; they share the keys of `launcher.ini` with `src/settings.c`.
 - Never commit `src/recomp/gen/`, `decomp/`, `game/`, logs or builds: they are the game's code and data.
 - Headless check: `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy RECOMP_NO_HOST_PAD=1 timeout -s KILL 60
   build-linux/ssxot_recomp`, with `RECOMP_PAD_SCRIPT` for presses and `RECOMP_SNAP_TRIGGER` for screenshots.

@@ -837,6 +837,17 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
         extern DWORD g_ssx3_main_tid;
         g_ssx3_main_tid = GetCurrentThreadId();
     }
+#ifdef _WIN32
+    {
+        /* Real pixels: when Windows scales the screen (125 %, 150 %) the
+         * monitor would read as a smaller one, and the window's picture
+         * would be stretched to its size. The launcher does the same. */
+        typedef BOOL (WINAPI *sdpi_t)(HANDLE);
+        sdpi_t f = (sdpi_t)GetProcAddress(GetModuleHandleA("user32.dll"), "SetProcessDpiAwarenessContext");
+        if (!f || !f((HANDLE)-4))       /* DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 */
+            SetProcessDPIAware();
+    }
+#endif
     void *xbe_data = NULL;
     size_t xbe_size = 0;
 
@@ -889,16 +900,18 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     /*   RECOMP_RES: the Vulkan renderer's internal resolution, 1080 =
      *   1440x1080 (4:3 at full-HD height), shown directly in the window;
      *   the guest still gets 640x480. Scripted runs set 1 (live.ps1). */
-    if (!getenv("RECOMP_RES")) {
+    if (!getenv("RECOMP_RES") || !getenv("RECOMP_RES_AUTO")) {
         /* The primary monitor's height (1080, 1440, 2160...), so fullscreen
-         * is sharp; 1080 if unknown. */
+         * is sharp; 1080 if unknown. RECOMP_RES_AUTO: the same, for "AUTO"
+         * in the game's own graphics menu (gfx_rows.c). */
         int cy = 0;
         char buf[16];
 #ifdef _WIN32
         cy = GetSystemMetrics(SM_CYSCREEN);
 #endif
         snprintf(buf, sizeof buf, "%d", cy >= 480 ? cy : 1080);
-        _putenv_s("RECOMP_RES", buf);
+        if (!getenv("RECOMP_RES_AUTO")) _putenv_s("RECOMP_RES_AUTO", buf);
+        if (!getenv("RECOMP_RES"))      _putenv_s("RECOMP_RES", buf);
     }
     /*   RECOMP_WIDESCREEN: 16:9 in game (wider camera, 1920x1080 at
      *   RECOMP_RES=1080), menus pillarboxed 4:3. =0 for the original 4:3. */
@@ -943,7 +956,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
             settings_load_env();
     }
 #ifdef _WIN32
-    /* RECOMP_USB_PADS: as many emulated pads as XInput controllers are
+    /* RECOMP_USB_PADS: as many emulated pads as controllers are
      * plugged in at start (1..4), so a second controller makes Multi Play
      * (2-player split-screen) available. Scripted runs (RECOMP_NO_HOST_PAD)
      * keep one; set it to force a count. */
@@ -951,12 +964,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
         const char *nh = getenv("RECOMP_NO_HOST_PAD");
         int pads = 0;
         if (!(nh && *nh && *nh != '0')) {
+            extern void xbox_InputInit(void);
+            extern BOOL xbox_InputIsConnected(DWORD port);
             DWORD i;
-            for (i = 0; i < 4; i++) {
-                XINPUT_STATE st;
-                if (XInputGetState(i, &st) == ERROR_SUCCESS)
-                    pads++;
-            }
+            xbox_InputInit();
+            for (i = 0; i < 4; i++)
+                pads += xbox_InputIsConnected(i) ? 1 : 0;
         }
         if (pads > 1) {
             char n[4];

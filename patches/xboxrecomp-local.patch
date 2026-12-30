@@ -1366,23 +1366,376 @@ index bb42c28..973b6c7 100644
      add_library(xbox_d3d8 STATIC
          d3d8_gl.c
 diff --git i/src/input/CMakeLists.txt w/src/input/CMakeLists.txt
-index caef326..6d5d794 100644
+index caef326..b9014e0 100644
 --- i/src/input/CMakeLists.txt
 +++ w/src/input/CMakeLists.txt
-@@ -8,6 +8,8 @@ target_include_directories(xbox_input PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+@@ -7,7 +7,28 @@ add_library(xbox_input STATIC
+ target_include_directories(xbox_input PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
  
  if(WIN32)
-     target_link_libraries(xbox_input PUBLIC platform xinput)
+-    target_link_libraries(xbox_input PUBLIC platform xinput)
++    # SDL2 reads every controller (XInput only sees Xbox pads), built from
++    # source as a static library: nothing to install, no DLL to ship.
++    include(FetchContent)
++    set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)   # SDL takes our CMAKE_MSVC_RUNTIME_LIBRARY
++    set(SDL_SHARED OFF CACHE BOOL "" FORCE)
++    set(SDL_STATIC ON CACHE BOOL "" FORCE)
++    set(SDL_TEST OFF CACHE BOOL "" FORCE)
++    set(SDL_AUDIO OFF CACHE BOOL "" FORCE)
++    set(SDL_RENDER OFF CACHE BOOL "" FORCE)
++    set(SDL2_DISABLE_INSTALL ON CACHE BOOL "" FORCE)
++    set(SDL2_DISABLE_UNINSTALL ON CACHE BOOL "" FORCE)
++    FetchContent_Declare(SDL2
++        GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
++        GIT_TAG        release-2.32.10
++        GIT_SHALLOW    TRUE)
++    FetchContent_MakeAvailable(SDL2)
++    add_library(xbox_sdl_pads STATIC sdl_pads.c)
++    target_include_directories(xbox_sdl_pads PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
++    target_link_libraries(xbox_sdl_pads PUBLIC xinput PRIVATE SDL2::SDL2-static)
++    target_link_libraries(xbox_input PUBLIC platform xinput xbox_sdl_pads)
 +elseif(EMSCRIPTEN)
 +    target_link_libraries(xbox_input PUBLIC platform)
  else()
      find_package(SDL2 REQUIRED)
      target_link_libraries(xbox_input PUBLIC platform SDL2::SDL2)
+diff --git i/src/input/sdl_pads.c w/src/input/sdl_pads.c
+new file mode 100644
+index 0000000..2804a56
+--- /dev/null
++++ w/src/input/sdl_pads.c
+@@ -0,0 +1,291 @@
++/**
++ * Host controllers through SDL2 (see sdl_pads.h).
++ *
++ * Only the pad thread calls SDL: device arrival reaches SDL as window
++ * messages on the thread that started it, and guest threads pump none.
++ * Everyone else reads the copy it leaves under s_lock.
++ */
++#define SDL_MAIN_HANDLED
++#include <SDL.h>
++#include "sdl_pads.h"
++#include <stdio.h>
++#include <string.h>
++
++typedef struct {
++    /* pad thread only */
++    SDL_GameController *ctl;
++    SDL_JoystickID      id;
++    /* under s_lock */
++    BOOL             on;
++    XINPUT_STATE     state;
++    char             text[128];
++    XINPUT_VIBRATION vib;
++    BOOL             vib_new;
++} Pad;
++
++static Pad              s_pads[XUSER_MAX_COUNT];
++static CRITICAL_SECTION s_lock;
++static HANDLE           s_ready;        /* the first pass is done, or SDL failed */
++static volatile LONG    s_running;
++static INIT_ONCE        s_once = INIT_ONCE_STATIC_INIT;
++
++static const char *power_words(SDL_GameController *c)
++{
++    switch (SDL_JoystickCurrentPowerLevel(SDL_GameControllerGetJoystick(c))) {
++    case SDL_JOYSTICK_POWER_WIRED:  return ", wired";
++    case SDL_JOYSTICK_POWER_FULL:   return ", battery full";
++    case SDL_JOYSTICK_POWER_MEDIUM: return ", battery medium";
++    case SDL_JOYSTICK_POWER_LOW:    return ", battery low";
++    case SDL_JOYSTICK_POWER_EMPTY:  return ", battery empty";
++    default:                        return "";
++    }
++}
++
++static void read_pad(SDL_GameController *c, XINPUT_GAMEPAD *g)
++{
++    static const struct { SDL_GameControllerButton from; WORD to; } k[] = {
++        {SDL_CONTROLLER_BUTTON_A, XINPUT_GAMEPAD_A},
++        {SDL_CONTROLLER_BUTTON_B, XINPUT_GAMEPAD_B},
++        {SDL_CONTROLLER_BUTTON_X, XINPUT_GAMEPAD_X},
++        {SDL_CONTROLLER_BUTTON_Y, XINPUT_GAMEPAD_Y},
++        {SDL_CONTROLLER_BUTTON_START, XINPUT_GAMEPAD_START},
++        {SDL_CONTROLLER_BUTTON_BACK, XINPUT_GAMEPAD_BACK},
++        {SDL_CONTROLLER_BUTTON_LEFTSTICK, XINPUT_GAMEPAD_LEFT_THUMB},
++        {SDL_CONTROLLER_BUTTON_RIGHTSTICK, XINPUT_GAMEPAD_RIGHT_THUMB},
++        {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, XINPUT_GAMEPAD_LEFT_SHOULDER},
++        {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, XINPUT_GAMEPAD_RIGHT_SHOULDER},
++        {SDL_CONTROLLER_BUTTON_DPAD_UP, XINPUT_GAMEPAD_DPAD_UP},
++        {SDL_CONTROLLER_BUTTON_DPAD_DOWN, XINPUT_GAMEPAD_DPAD_DOWN},
++        {SDL_CONTROLLER_BUTTON_DPAD_LEFT, XINPUT_GAMEPAD_DPAD_LEFT},
++        {SDL_CONTROLLER_BUTTON_DPAD_RIGHT, XINPUT_GAMEPAD_DPAD_RIGHT},
++    };
++    size_t i;
++    memset(g, 0, sizeof *g);
++    for (i = 0; i < sizeof k / sizeof k[0]; i++)
++        if (SDL_GameControllerGetButton(c, k[i].from))
++            g->wButtons |= k[i].to;
++    g->bLeftTrigger  = (BYTE)(SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_TRIGGERLEFT) >> 7);
++    g->bRightTrigger = (BYTE)(SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) >> 7);
++    /* SDL's Y points down. -1 - y cannot overflow at -32768. */
++    g->sThumbLX = SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTX);
++    g->sThumbLY = (SHORT)(-1 - SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTY));
++    g->sThumbRX = SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_RIGHTX);
++    g->sThumbRY = (SHORT)(-1 - SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_RIGHTY));
++}
++
++/* Drop unplugged pads, open new ones in the first free port, and refresh
++ * the descriptions (the battery level changes). */
++static void scan_pads(void)
++{
++    int i, p, n;
++
++    for (p = 0; p < XUSER_MAX_COUNT; p++) {
++        Pad *d = &s_pads[p];
++        char text[sizeof d->text];
++        const char *name;
++        if (!d->ctl)
++            continue;
++        if (!SDL_GameControllerGetAttached(d->ctl)) {
++            SDL_GameControllerClose(d->ctl);
++            d->ctl = NULL;
++            EnterCriticalSection(&s_lock);
++            d->on = FALSE;
++            d->vib_new = FALSE;
++            LeaveCriticalSection(&s_lock);
++            fprintf(stderr, "[INPUT] controller %d unplugged\n", p + 1);
++            continue;
++        }
++        name = SDL_GameControllerName(d->ctl);
++        snprintf(text, sizeof text, "%s%s", name ? name : "Controller", power_words(d->ctl));
++        EnterCriticalSection(&s_lock);
++        memcpy(d->text, text, sizeof text);
++        LeaveCriticalSection(&s_lock);
++    }
++
++    n = SDL_NumJoysticks();
++    for (i = 0; i < n; i++) {
++        SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(i);
++        int slot = -1, open = 0;
++        const char *name;
++        Pad *d;
++        if (id < 0 || !SDL_IsGameController(i))
++            continue;
++        for (p = XUSER_MAX_COUNT - 1; p >= 0; p--) {
++            if (!s_pads[p].ctl)
++                slot = p;
++            else if (s_pads[p].id == id)
++                open = 1;
++        }
++        if (open || slot < 0)
++            continue;
++        d = &s_pads[slot];
++        d->ctl = SDL_GameControllerOpen(i);
++        if (!d->ctl)
++            continue;
++        /* The opened pad's own: the list may have moved since. */
++        d->id = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(d->ctl));
++        name = SDL_GameControllerName(d->ctl);
++        EnterCriticalSection(&s_lock);
++        snprintf(d->text, sizeof d->text, "%s%s", name ? name : "Controller", power_words(d->ctl));
++        read_pad(d->ctl, &d->state.Gamepad);
++        d->state.dwPacketNumber++;
++        d->vib_new = FALSE;
++        d->on = TRUE;
++        LeaveCriticalSection(&s_lock);
++        fprintf(stderr, "[INPUT] controller %d: %s\n", slot + 1, name ? name : "(no name)");
++    }
++}
++
++static DWORD WINAPI pad_thread(LPVOID unused)
++{
++    ULONGLONG next_scan = 0;
++    (void)unused;
++
++    SDL_SetMainReady();
++    SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
++    /* Keep reading pads while the game is in the background, as XInput does. */
++    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
++    /* Rumble over Bluetooth needs the pads' extended reports. */
++    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS4_RUMBLE, "1");
++    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS5_RUMBLE, "1");
++    if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) != 0) {
++        fprintf(stderr, "[INPUT] SDL did not start (%s): XInput controllers only\n", SDL_GetError());
++        SetEvent(s_ready);
++        return 0;
++    }
++
++    for (;;) {
++        MSG msg;
++        int p;
++        /* SDL_PumpEvents pumps window messages only with SDL video running;
++         * the joystick code's hidden windows need them for new devices. */
++        while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE))
++            DispatchMessageA(&msg);
++        SDL_PumpEvents();
++        SDL_GameControllerUpdate();
++        SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
++
++        if (GetTickCount64() >= next_scan) {
++            scan_pads();
++            next_scan = GetTickCount64() + 500;
++        }
++        for (p = 0; p < XUSER_MAX_COUNT; p++) {
++            Pad *d = &s_pads[p];
++            XINPUT_GAMEPAD g;
++            XINPUT_VIBRATION v = {0, 0};
++            BOOL rumble;
++            if (!d->ctl)
++                continue;
++            read_pad(d->ctl, &g);
++            EnterCriticalSection(&s_lock);
++            if (memcmp(&g, &d->state.Gamepad, sizeof g) != 0) {
++                d->state.Gamepad = g;
++                d->state.dwPacketNumber++;
++            }
++            rumble = d->vib_new;
++            if (rumble) {
++                v = d->vib;
++                d->vib_new = FALSE;
++            }
++            LeaveCriticalSection(&s_lock);
++            if (rumble)
++                SDL_GameControllerRumble(d->ctl, v.wLeftMotorSpeed, v.wRightMotorSpeed, 0xFFFF);
++        }
++        if (!s_running) {
++            InterlockedExchange(&s_running, 1);
++            SetEvent(s_ready);
++        }
++        Sleep(4);
++    }
++}
++
++static BOOL CALLBACK start_once(PINIT_ONCE once, PVOID param, PVOID *ctx)
++{
++    HANDLE t;
++    (void)once; (void)param; (void)ctx;
++    InitializeCriticalSection(&s_lock);
++    s_ready = CreateEventA(NULL, TRUE, FALSE, NULL);
++    if (!s_ready)
++        return TRUE;
++    t = CreateThread(NULL, 0, pad_thread, NULL, 0, NULL);
++    if (t) {
++        CloseHandle(t);
++        WaitForSingleObject(s_ready, 5000);
++    }
++    return TRUE;
++}
++
++BOOL sdl_pads_start(void)
++{
++    InitOnceExecuteOnce(&s_once, start_once, NULL, NULL);
++    return s_running != 0;
++}
++
++DWORD sdl_pads_get_state(DWORD port, XINPUT_STATE *state)
++{
++    DWORD r = ERROR_DEVICE_NOT_CONNECTED;
++    if (!sdl_pads_start())
++        return XInputGetState(port, state);
++    if (port >= XUSER_MAX_COUNT)
++        return r;
++    EnterCriticalSection(&s_lock);
++    if (s_pads[port].on) {
++        *state = s_pads[port].state;
++        r = ERROR_SUCCESS;
++    }
++    LeaveCriticalSection(&s_lock);
++    return r;
++}
++
++DWORD sdl_pads_set_state(DWORD port, const XINPUT_VIBRATION *vib)
++{
++    DWORD r = ERROR_DEVICE_NOT_CONNECTED;
++    if (!sdl_pads_start()) {
++        XINPUT_VIBRATION v = *vib;
++        return XInputSetState(port, &v);
++    }
++    if (port >= XUSER_MAX_COUNT)
++        return r;
++    EnterCriticalSection(&s_lock);
++    if (s_pads[port].on) {
++        s_pads[port].vib = *vib;
++        s_pads[port].vib_new = TRUE;
++        r = ERROR_SUCCESS;
++    }
++    LeaveCriticalSection(&s_lock);
++    return r;
++}
++
++static BOOL xinput_describe(DWORD port, char *text, size_t size)
++{
++    XINPUT_STATE st;
++    XINPUT_BATTERY_INFORMATION b;
++    const char *power = "";
++    if (XInputGetState(port, &st) != ERROR_SUCCESS)
++        return FALSE;
++    if (XInputGetBatteryInformation(port, BATTERY_DEVTYPE_GAMEPAD, &b) == ERROR_SUCCESS) {
++        if (b.BatteryType == BATTERY_TYPE_WIRED)
++            power = ", wired";
++        else if (b.BatteryType != BATTERY_TYPE_DISCONNECTED && b.BatteryType != BATTERY_TYPE_UNKNOWN)
++            power = b.BatteryLevel == BATTERY_LEVEL_FULL ? ", battery full"
++                  : b.BatteryLevel == BATTERY_LEVEL_MEDIUM ? ", battery medium"
++                  : b.BatteryLevel == BATTERY_LEVEL_LOW ? ", battery low" : ", battery empty";
++    }
++    snprintf(text, size, "Xbox controller%s", power);
++    return TRUE;
++}
++
++BOOL sdl_pads_describe(DWORD port, char *text, size_t size)
++{
++    BOOL on;
++    if (!sdl_pads_start())
++        return xinput_describe(port, text, size);
++    if (port >= XUSER_MAX_COUNT)
++        return FALSE;
++    EnterCriticalSection(&s_lock);
++    on = s_pads[port].on;
++    if (on)
++        snprintf(text, size, "%s", s_pads[port].text);
++    LeaveCriticalSection(&s_lock);
++    return on;
++}
+diff --git i/src/input/sdl_pads.h w/src/input/sdl_pads.h
+new file mode 100644
+index 0000000..fb9b286
+--- /dev/null
++++ w/src/input/sdl_pads.h
+@@ -0,0 +1,21 @@
++/**
++ * Windows: every host controller (DualSense, DualShock, Xbox, Switch, ...)
++ * read through SDL2 and handed out as XInput state, so callers keep one
++ * format. XInput alone only sees Xbox pads; it stays as the fallback when
++ * SDL cannot start. Callable from any thread.
++ */
++#ifndef SDL_PADS_H
++#define SDL_PADS_H
++
++#include <windows.h>
++#include <xinput.h>
++
++/* Starts the pad thread on the first call. TRUE when SDL is in use. */
++BOOL  sdl_pads_start(void);
++/* As XInputGetState / XInputSetState, ports 0..3. */
++DWORD sdl_pads_get_state(DWORD port, XINPUT_STATE *state);
++DWORD sdl_pads_set_state(DWORD port, const XINPUT_VIBRATION *vib);
++/* "DualSense Wireless Controller, battery full"; FALSE for an empty port. */
++BOOL  sdl_pads_describe(DWORD port, char *text, size_t size);
++
++#endif /* SDL_PADS_H */
 diff --git i/src/input/xinput_device.c w/src/input/xinput_device.c
-index a91edbe..ae120d6 100644
+index a91edbe..b200ca2 100644
 --- i/src/input/xinput_device.c
 +++ w/src/input/xinput_device.c
-@@ -13,6 +13,135 @@
+@@ -6,13 +6,142 @@
+  * (analog buttons as bytes, separate trigger channels) and the host
+  * (digital face buttons, trigger axes).
+  *
+- *   _WIN32 -> Windows XInput
++ *   _WIN32 -> SDL2 GameController, or XInput if SDL fails (sdl_pads.c)
+  *   POSIX  -> SDL2 GameController
+  */
+ 
  #include "xinput_xbox.h"
  #include <stdlib.h>
  #include <string.h>
@@ -1518,7 +1871,16 @@ index a91edbe..ae120d6 100644
  
  /* ======================================================================== */
  #if defined(_WIN32)
-@@ -87,43 +216,49 @@ static SHORT axis_from_keys(int negative, int positive)
+@@ -20,7 +149,7 @@
+ /* ======================================================================== */
+ 
+ #include <xinput.h>
+-#pragma comment(lib, "xinput.lib")
++#include "sdl_pads.h"
+ 
+ static BOOL  g_controller_connected[XBOX_MAX_CONTROLLERS] = { FALSE };
+ static DWORD g_last_packet[XBOX_MAX_CONTROLLERS] = { 0 };
+@@ -87,48 +216,54 @@ static SHORT axis_from_keys(int negative, int positive)
  static void keyboard_state(XBOX_INPUT_STATE *pState)
  {
      static DWORD packet;
@@ -1593,6 +1955,12 @@ index a91edbe..ae120d6 100644
  void xbox_InputInit(void)
  {
      for (DWORD i = 0; i < XBOX_MAX_CONTROLLERS; i++) {
+         XINPUT_STATE state;
+-        DWORD result = XInputGetState(i, &state);
++        DWORD result = sdl_pads_get_state(i, &state);
+         g_controller_connected[i] = (result == ERROR_SUCCESS);
+     }
+ }
 @@ -141,7 +276,17 @@ DWORD xbox_InputGetState(DWORD dwPort, XBOX_INPUT_STATE *pState)
      if (dwPort >= XBOX_MAX_CONTROLLERS || !pState)
          return ERROR_DEVICE_NOT_CONNECTED;
@@ -1607,7 +1975,7 @@ index a91edbe..ae120d6 100644
 +            const char *v = getenv("RECOMP_NO_HOST_PAD");
 +            no_pad = v && *v && *v != '0';
 +        }
-+        result = no_pad ? ERROR_DEVICE_NOT_CONNECTED : XInputGetState(dwPort, &xi_state);
++        result = no_pad ? ERROR_DEVICE_NOT_CONNECTED : sdl_pads_get_state(dwPort, &xi_state);
 +    }
      if (result != ERROR_SUCCESS) {
          g_controller_connected[dwPort] = FALSE;
@@ -1654,7 +2022,7 @@ index a91edbe..ae120d6 100644
  
      pState->Gamepad.sThumbLX = xi_state.Gamepad.sThumbLX;
      pState->Gamepad.sThumbLY = xi_state.Gamepad.sThumbLY;
-@@ -216,6 +364,12 @@ DWORD xbox_InputSetState(DWORD dwPort, const XBOX_VIBRATION *pVibration)
+@@ -216,10 +364,16 @@ DWORD xbox_InputSetState(DWORD dwPort, const XBOX_VIBRATION *pVibration)
  
      if (dwPort >= XBOX_MAX_CONTROLLERS || !pVibration)
          return ERROR_DEVICE_NOT_CONNECTED;
@@ -1667,7 +2035,28 @@ index a91edbe..ae120d6 100644
  
      xi_vib.wLeftMotorSpeed = pVibration->wLeftMotorSpeed;
      xi_vib.wRightMotorSpeed = pVibration->wRightMotorSpeed;
-@@ -251,42 +405,236 @@ DWORD xbox_InputGetCapabilities(DWORD dwPort, DWORD dwFlags, XBOX_INPUT_CAPABILI
+-    return XInputSetState(dwPort, &xi_vib);
++    return sdl_pads_set_state(dwPort, &xi_vib);
+ }
+ 
+ BOOL xbox_InputIsConnected(DWORD dwPort)
+@@ -236,6 +390,15 @@ DWORD xbox_InputGetCapabilities(DWORD dwPort, DWORD dwFlags, XBOX_INPUT_CAPABILI
+     if (dwPort >= XBOX_MAX_CONTROLLERS || !pCaps)
+         return ERROR_DEVICE_NOT_CONNECTED;
+ 
++    if (sdl_pads_start()) {
++        XINPUT_STATE st;
++        result = sdl_pads_get_state(dwPort, &st);
++        if (result != ERROR_SUCCESS) return result;
++        memset(pCaps, 0, sizeof(XBOX_INPUT_CAPABILITIES));
++        pCaps->Type = XINPUT_DEVTYPE_GAMEPAD;
++        pCaps->SubType = XINPUT_DEVSUBTYPE_GAMEPAD;
++        return ERROR_SUCCESS;
++    }
+     result = XInputGetCapabilities(dwPort, dwFlags, &xi_caps);
+     if (result != ERROR_SUCCESS) return result;
+ 
+@@ -251,42 +414,236 @@ DWORD xbox_InputGetCapabilities(DWORD dwPort, DWORD dwFlags, XBOX_INPUT_CAPABILI
  /* ====================  SDL2 GameController backend  ===================== */
  /* ======================================================================== */
  
@@ -1912,7 +2301,7 @@ index a91edbe..ae120d6 100644
          return ERROR_DEVICE_NOT_CONNECTED;
      }
  
-@@ -335,6 +683,8 @@ DWORD xbox_InputGetState(DWORD dwPort, XBOX_INPUT_STATE *pState)
+@@ -335,6 +692,8 @@ DWORD xbox_InputGetState(DWORD dwPort, XBOX_INPUT_STATE *pState)
      pState->Gamepad.sThumbRY =
          (SHORT)(-1 - SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_RIGHTY));
  
@@ -4140,7 +4529,7 @@ index c65ba43..8477f13 100644
          old_protect,
          &old_protect
 diff --git i/src/kernel/kernel_file.c w/src/kernel/kernel_file.c
-index 42135e0..46359b4 100644
+index 42135e0..5b9b7a0 100644
 --- i/src/kernel/kernel_file.c
 +++ w/src/kernel/kernel_file.c
 @@ -18,6 +18,7 @@
@@ -4282,7 +4671,18 @@ index 42135e0..46359b4 100644
      }
  
      if (h == INVALID_HANDLE_VALUE) {
-@@ -242,6 +345,7 @@ NTSTATUS __stdcall xbox_NtReadFile(
+@@ -213,6 +316,10 @@ NTSTATUS __stdcall xbox_NtCreateFile(
+         }
+         switch (err) {
+             case ERROR_FILE_NOT_FOUND: return STATUS_OBJECT_NAME_NOT_FOUND;
++            /* A name Windows forbids is only a missing file to the title, as
++             * on POSIX hosts: SSX On Tour probes "speech.big|data\...", and
++             * STATUS_UNSUCCESSFUL gave its "problem with the disc" screen. */
++            case ERROR_INVALID_NAME:   return STATUS_OBJECT_NAME_NOT_FOUND;
+             case ERROR_PATH_NOT_FOUND: return STATUS_OBJECT_PATH_NOT_FOUND;
+             case ERROR_ACCESS_DENIED:  return STATUS_ACCESS_DENIED;
+             case ERROR_ALREADY_EXISTS: return STATUS_OBJECT_NAME_COLLISION;
+@@ -242,6 +349,7 @@ NTSTATUS __stdcall xbox_NtReadFile(
      if (!IoStatusBlock)
          return STATUS_INVALID_PARAMETER;
  
@@ -4290,7 +4690,7 @@ index 42135e0..46359b4 100644
      if (ByteOffset && ByteOffset->QuadPart >= 0) {
          memset(&ov, 0, sizeof(ov));
          ov.Offset = ByteOffset->LowPart;
-@@ -282,6 +386,7 @@ NTSTATUS __stdcall xbox_NtWriteFile(
+@@ -282,6 +390,7 @@ NTSTATUS __stdcall xbox_NtWriteFile(
      if (!IoStatusBlock)
          return STATUS_INVALID_PARAMETER;
  
@@ -4298,7 +4698,7 @@ index 42135e0..46359b4 100644
      if (ByteOffset && ByteOffset->QuadPart >= 0) {
          memset(&ov, 0, sizeof(ov));
          ov.Offset = ByteOffset->LowPart;
-@@ -309,6 +414,7 @@ NTSTATUS __stdcall xbox_NtClose(HANDLE Handle)
+@@ -309,6 +418,7 @@ NTSTATUS __stdcall xbox_NtClose(HANDLE Handle)
  {
      XBOX_TRACE(XBOX_LOG_FILE, "NtClose(handle=%p)", Handle);
      if (Handle && Handle != INVALID_HANDLE_VALUE) {
@@ -4306,7 +4706,7 @@ index 42135e0..46359b4 100644
          xbox_dir_context_drop(Handle);
          CloseHandle(Handle);
          return STATUS_SUCCESS;
-@@ -335,6 +441,11 @@ NTSTATUS __stdcall xbox_NtQueryInformationFile(
+@@ -335,6 +445,11 @@ NTSTATUS __stdcall xbox_NtQueryInformationFile(
      if (!IoStatusBlock || !FileInformation)
          return STATUS_INVALID_PARAMETER;
  
@@ -4318,7 +4718,7 @@ index 42135e0..46359b4 100644
      switch (FileInformationClass) {
          case XboxFileBasicInformation: {
              PXBOX_FILE_BASIC_INFORMATION info = (PXBOX_FILE_BASIC_INFORMATION)FileInformation;
-@@ -428,6 +539,9 @@ NTSTATUS __stdcall xbox_NtSetInformationFile(
+@@ -428,6 +543,9 @@ NTSTATUS __stdcall xbox_NtSetInformationFile(
          case XboxFileEndOfFileInformation: {
              PXBOX_FILE_END_OF_FILE_INFORMATION info = (PXBOX_FILE_END_OF_FILE_INFORMATION)FileInformation;
              LARGE_INTEGER cur, zero = {0};
@@ -4328,7 +4728,7 @@ index 42135e0..46359b4 100644
              SetFilePointerEx(FileHandle, zero, &cur, FILE_CURRENT);
              SetFilePointerEx(FileHandle, info->EndOfFile, NULL, FILE_BEGIN);
              if (!SetEndOfFile(FileHandle)) {
-@@ -455,6 +569,7 @@ NTSTATUS __stdcall xbox_NtSetInformationFile(
+@@ -455,6 +573,7 @@ NTSTATUS __stdcall xbox_NtSetInformationFile(
              PXBOX_FILE_END_OF_FILE_INFORMATION info =
                  (PXBOX_FILE_END_OF_FILE_INFORMATION)FileInformation;
              FILE_ALLOCATION_INFO fai;
@@ -4336,7 +4736,17 @@ index 42135e0..46359b4 100644
              fai.AllocationSize = info->EndOfFile;
              if (!SetFileInformationByHandle(FileHandle, FileAllocationInfo,
                                              &fai, sizeof(fai))) {
-@@ -743,6 +858,66 @@ NTSTATUS __stdcall xbox_NtQueryDirectoryFile(
+@@ -562,7 +681,8 @@ NTSTATUS __stdcall xbox_NtQueryFullAttributesFile(
+ 
+     if (!GetFileAttributesExW(win_path, GetFileExInfoStandard, &fad)) {
+         DWORD err = GetLastError();
+-        if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND)
++        if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND ||
++            err == ERROR_INVALID_NAME)
+             return STATUS_OBJECT_NAME_NOT_FOUND;
+         return STATUS_UNSUCCESSFUL;
+     }
+@@ -743,6 +863,66 @@ NTSTATUS __stdcall xbox_NtQueryDirectoryFile(
      return STATUS_SUCCESS;
  }
  
@@ -4403,7 +4813,7 @@ index 42135e0..46359b4 100644
  /* ======================================================================== */
  #else /* !_WIN32 */
  /* ====================  POSIX backend  =================================== */
-@@ -773,6 +948,59 @@ static int posix_open_flags(ACCESS_MASK access, ULONG disposition)
+@@ -773,6 +953,59 @@ static int posix_open_flags(ACCESS_MASK access, ULONG disposition)
      return rw | extra;
  }
  
@@ -4463,7 +4873,7 @@ index 42135e0..46359b4 100644
  static void unix_to_filetime(time_t sec, long nsec, LARGE_INTEGER* out)
  {
      /* 100-ns ticks since 1601-01-01 */
-@@ -805,7 +1033,45 @@ static NTSTATUS errno_to_status(int e)
+@@ -805,7 +1038,45 @@ static NTSTATUS errno_to_status(int e)
      }
  }
  
@@ -4510,7 +4920,7 @@ index 42135e0..46359b4 100644
      PHANDLE FileHandle, ACCESS_MASK DesiredAccess,
      PXBOX_OBJECT_ATTRIBUTES ObjectAttributes, PXBOX_IO_STATUS_BLOCK IoStatusBlock,
      PLARGE_INTEGER AllocationSize, ULONG FileAttributes, ULONG ShareAccess,
-@@ -817,24 +1083,41 @@ NTSTATUS __stdcall xbox_NtCreateFile(
+@@ -817,24 +1088,41 @@ NTSTATUS __stdcall xbox_NtCreateFile(
      if (!FileHandle || !ObjectAttributes)
          return STATUS_INVALID_PARAMETER;
  
@@ -4556,7 +4966,7 @@ index 42135e0..46359b4 100644
          if (IoStatusBlock) {
              IoStatusBlock->Status = STATUS_OBJECT_NAME_NOT_FOUND;
              IoStatusBlock->Information = 0;
-@@ -866,6 +1149,7 @@ NTSTATUS __stdcall xbox_NtReadFile(
+@@ -866,6 +1154,7 @@ NTSTATUS __stdcall xbox_NtReadFile(
          return STATUS_INVALID_HANDLE;
      }
  
@@ -4564,7 +4974,7 @@ index 42135e0..46359b4 100644
      if (ByteOffset && ByteOffset->QuadPart >= 0)
          lseek(fd, (off_t)ByteOffset->QuadPart, SEEK_SET);
  
-@@ -902,6 +1186,7 @@ NTSTATUS __stdcall xbox_NtWriteFile(
+@@ -902,6 +1191,7 @@ NTSTATUS __stdcall xbox_NtWriteFile(
          return STATUS_INVALID_HANDLE;
      }
  
@@ -4572,7 +4982,7 @@ index 42135e0..46359b4 100644
      if (ByteOffset && ByteOffset->QuadPart >= 0)
          lseek(fd, (off_t)ByteOffset->QuadPart, SEEK_SET);
  
-@@ -923,6 +1208,10 @@ NTSTATUS __stdcall xbox_NtClose(HANDLE Handle)
+@@ -923,6 +1213,10 @@ NTSTATUS __stdcall xbox_NtClose(HANDLE Handle)
  {
      XBOX_TRACE(XBOX_LOG_FILE, "NtClose(handle=%p)", Handle);
      if (Handle && Handle != INVALID_HANDLE_VALUE) {
@@ -4583,7 +4993,7 @@ index 42135e0..46359b4 100644
          CloseHandle(Handle);
          return STATUS_SUCCESS;
      }
-@@ -932,8 +1221,7 @@ NTSTATUS __stdcall xbox_NtClose(HANDLE Handle)
+@@ -932,8 +1226,7 @@ NTSTATUS __stdcall xbox_NtClose(HANDLE Handle)
  NTSTATUS __stdcall xbox_NtDeleteFile(PXBOX_OBJECT_ATTRIBUTES ObjectAttributes)
  {
      char host_path[MAX_PATH];
@@ -4593,7 +5003,7 @@ index 42135e0..46359b4 100644
          return STATUS_OBJECT_PATH_NOT_FOUND;
      XBOX_TRACE(XBOX_LOG_FILE, "NtDeleteFile: %s", host_path);
      if (unlink(host_path) == 0) return STATUS_SUCCESS;
-@@ -955,6 +1243,9 @@ NTSTATUS __stdcall xbox_NtQueryInformationFile(
+@@ -955,6 +1248,9 @@ NTSTATUS __stdcall xbox_NtQueryInformationFile(
  
      struct stat st;
      if (FileInformationClass != XboxFilePositionInformation) {
@@ -4603,7 +5013,7 @@ index 42135e0..46359b4 100644
          if (fstat(fd, &st) != 0)
              return STATUS_UNSUCCESSFUL;
      }
-@@ -1033,11 +1324,33 @@ NTSTATUS __stdcall xbox_NtSetInformationFile(
+@@ -1033,11 +1329,33 @@ NTSTATUS __stdcall xbox_NtSetInformationFile(
          }
          case XboxFileEndOfFileInformation: {
              PXBOX_FILE_END_OF_FILE_INFORMATION info = (PXBOX_FILE_END_OF_FILE_INFORMATION)FileInformation;
@@ -4637,7 +5047,7 @@ index 42135e0..46359b4 100644
          case XboxFileDispositionInformation: {
              PXBOX_FILE_DISPOSITION_INFORMATION info = (PXBOX_FILE_DISPOSITION_INFORMATION)FileInformation;
              /* POSIX: unlinking an open file removes it on last close -- this
-@@ -1066,6 +1379,77 @@ NTSTATUS __stdcall xbox_NtSetInformationFile(
+@@ -1066,6 +1384,77 @@ NTSTATUS __stdcall xbox_NtSetInformationFile(
      }
  }
  
@@ -4715,7 +5125,7 @@ index 42135e0..46359b4 100644
  NTSTATUS __stdcall xbox_NtQueryVolumeInformationFile(
      HANDLE FileHandle, PXBOX_IO_STATUS_BLOCK IoStatusBlock,
      PVOID FsInformation, ULONG Length, XBOX_FS_INFORMATION_CLASS FsInformationClass)
-@@ -1124,8 +1508,7 @@ NTSTATUS __stdcall xbox_NtQueryFullAttributesFile(
+@@ -1124,8 +1513,7 @@ NTSTATUS __stdcall xbox_NtQueryFullAttributesFile(
  
      if (!FileInformation)
          return STATUS_INVALID_PARAMETER;
@@ -4725,7 +5135,7 @@ index 42135e0..46359b4 100644
          return STATUS_OBJECT_PATH_NOT_FOUND;
      if (stat(host_path, &st) != 0)
          return STATUS_OBJECT_NAME_NOT_FOUND;
-@@ -1152,6 +1535,26 @@ static DIR_CONTEXT s_dir_contexts[MAX_DIR_CONTEXTS];
+@@ -1152,6 +1540,26 @@ static DIR_CONTEXT s_dir_contexts[MAX_DIR_CONTEXTS];
  static CRITICAL_SECTION s_dir_cs;
  static BOOL s_dir_cs_init = FALSE;
  
@@ -4752,7 +5162,7 @@ index 42135e0..46359b4 100644
  NTSTATUS __stdcall xbox_NtQueryDirectoryFile(
      HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTINE ApcRoutine, PVOID ApcContext,
      PXBOX_IO_STATUS_BLOCK IoStatusBlock, PVOID FileInformation, ULONG Length,
-@@ -1340,3 +1743,28 @@ NTSTATUS __stdcall xbox_NtQuerySymbolicLinkObject(
+@@ -1340,3 +1748,28 @@ NTSTATUS __stdcall xbox_NtQuerySymbolicLinkObject(
          *ReturnedLength = (ULONG)strlen(target);
      return STATUS_SUCCESS;
  }
@@ -5216,7 +5626,7 @@ index 0000000..a33caaa
 +
 +#endif
 diff --git i/src/kernel/kernel_path.c w/src/kernel/kernel_path.c
-index caf6390..91646cb 100644
+index caf6390..ccf35b9 100644
 --- i/src/kernel/kernel_path.c
 +++ w/src/kernel/kernel_path.c
 @@ -16,6 +16,43 @@
@@ -5333,7 +5743,7 @@ index caf6390..91646cb 100644
  static BOOL  s_initialized = FALSE;
  
  /*
-@@ -274,6 +345,8 @@ void xbox_path_init(const char* game_dir, const char* save_dir)
+@@ -274,12 +345,15 @@ void xbox_path_init(const char* game_dir, const char* save_dir)
  {
      WCHAR save_base[MAX_PATH];
  
@@ -5342,7 +5752,25 @@ index caf6390..91646cb 100644
      /* The fallbacks used to name Burnout 3 specifically, so any other title
       * that passed NULL silently pointed its game dir and its saves at another
       * game's folders. Generic now -- a caller that wants a title-specific
-@@ -374,8 +447,54 @@ void xbox_path_init(const char* game_dir, const char* save_dir)
+-     * location should pass one. */
++     * location should pass one. Both, and the folders from getenv below,
++     * are in the PC's code page, not UTF-8. */
+     if (game_dir) {
+-        MultiByteToWideChar(CP_UTF8, 0, game_dir, -1, s_game_dir, MAX_PATH);
++        MultiByteToWideChar(CP_ACP, 0, game_dir, -1, s_game_dir, MAX_PATH);
+     } else {
+         /* Neutral default: the CWD's "game" subdirectory, which is the
+          * layout the game projects use (see templates/new-game). */
+@@ -287,7 +361,7 @@ void xbox_path_init(const char* game_dir, const char* save_dir)
+     }
+ 
+     if (save_dir) {
+-        MultiByteToWideChar(CP_UTF8, 0, save_dir, -1, s_save_dir, MAX_PATH);
++        MultiByteToWideChar(CP_ACP, 0, save_dir, -1, s_save_dir, MAX_PATH);
+     } else {
+         if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_LOCAL_APPDATA, NULL, 0, save_base))) {
+             swprintf_s(s_save_dir, MAX_PATH, L"%s\\xboxrecomp", save_base);
+@@ -374,8 +448,54 @@ void xbox_path_init(const char* game_dir, const char* save_dir)
          }
      }
  
@@ -5353,7 +5781,7 @@ index caf6390..91646cb 100644
 +        /* Room for the longest suffix the rules append (UDATA\<title id>\
 +         * <save>\<file>); a longer root would only truncate later. */
 +        int n = (ov && ov[0])
-+              ? MultiByteToWideChar(CP_UTF8, 0, ov, -1, s_user_dir, MAX_PATH) : 0;
++              ? MultiByteToWideChar(CP_ACP, 0, ov, -1, s_user_dir, MAX_PATH) : 0;
 +        if (ov && ov[0] && (n == 0 || n > MAX_PATH - 96)) {
 +            xbox_log(XBOX_LOG_WARN, XBOX_LOG_PATH,
 +                     "RECOMP_SAVE_DIR %s: %s; using the default save dir",
@@ -5398,7 +5826,7 @@ index caf6390..91646cb 100644
  }
  
  /* The host path the last translation produced.
-@@ -394,6 +513,16 @@ static void xbox_remember_host_path(const wchar_t *p)
+@@ -394,6 +514,16 @@ static void xbox_remember_host_path(const wchar_t *p)
  
  
  
@@ -5407,7 +5835,7 @@ index caf6390..91646cb 100644
 +{
 +    WCHAR w[MAX_PATH];
 +    DWORD a;
-+    MultiByteToWideChar(CP_UTF8, 0, path, -1, w, MAX_PATH);
++    MultiByteToWideChar(CP_ACP, 0, path, -1, w, MAX_PATH);
 +    a = GetFileAttributesW(w);
 +    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
 +}
@@ -5415,7 +5843,7 @@ index caf6390..91646cb 100644
  BOOL xbox_translate_path(const char* xbox_path, xbox_host_char* host_path_buf, DWORD buf_size)
  {
      const char*  remainder = NULL;
-@@ -420,10 +549,13 @@ BOOL xbox_translate_path(const char* xbox_path, xbox_host_char* host_path_buf, D
+@@ -420,10 +550,13 @@ BOOL xbox_translate_path(const char* xbox_path, xbox_host_char* host_path_buf, D
      }
  
      for (int i = 0; i < PATH_RULE_COUNT; i++) {
@@ -5431,7 +5859,7 @@ index caf6390..91646cb 100644
              sub_dir   = s_rules[i].sub_win;
              goto translate;
          }
-@@ -446,6 +578,22 @@ translate:
+@@ -446,6 +579,22 @@ translate:
              if (*p == L'/') *p = L'\\';
          }
  
@@ -5443,7 +5871,7 @@ index caf6390..91646cb 100644
 +                if (*p == '\\') *p = '/';
 +            if ((mod = xbox_mods_lookup(rel, mod_path, sizeof(mod_path), win_file_exists)) != 0) {
 +                mods_log_hit(rel, mod);
-+                MultiByteToWideChar(CP_UTF8, 0, mod_path, -1, host_path_buf, buf_size);
++                MultiByteToWideChar(CP_ACP, 0, mod_path, -1, host_path_buf, buf_size);
 +                for (WCHAR* p = host_path_buf; *p; p++)
 +                    if (*p == L'/') *p = L'\\';
 +                xbox_remember_host_path(host_path_buf);
@@ -5454,7 +5882,7 @@ index caf6390..91646cb 100644
          if (sub_dir) {
              WCHAR sub_wide[MAX_PATH];
              MultiByteToWideChar(CP_ACP, 0, sub_dir, -1, sub_wide, MAX_PATH);
-@@ -453,7 +601,7 @@ translate:
+@@ -453,7 +602,7 @@ translate:
  
              WCHAR dir_path[MAX_PATH];
              swprintf_s(dir_path, MAX_PATH, L"%s%s", base_dir, sub_wide);
@@ -5463,7 +5891,7 @@ index caf6390..91646cb 100644
              CreateDirectoryW(dir_path, NULL);
          } else {
              swprintf_s(host_path_buf, buf_size, L"%s\\%s", base_dir, remainder_wide);
-@@ -485,9 +633,14 @@ translate:
+@@ -485,9 +634,14 @@ translate:
  #include <sys/stat.h>
  #include <sys/types.h>
  #include <errno.h>
@@ -5478,7 +5906,7 @@ index caf6390..91646cb 100644
  static BOOL s_initialized = FALSE;
  
  /* Strip a single trailing '/' (but never the root '/'). */
-@@ -519,8 +672,11 @@ static void mkdir_p(const char* path)
+@@ -519,8 +673,11 @@ static void mkdir_p(const char* path)
          xbox_log(XBOX_LOG_WARN, XBOX_LOG_PATH, "mkdir %s: %s", tmp, strerror(errno));
  }
  
@@ -5490,7 +5918,7 @@ index caf6390..91646cb 100644
      if (game_dir) {
          snprintf(s_game_dir, sizeof(s_game_dir), "%s", game_dir);
      } else {
-@@ -548,9 +704,212 @@ void xbox_path_init(const char* game_dir, const char* save_dir)
+@@ -548,9 +705,212 @@ void xbox_path_init(const char* game_dir, const char* save_dir)
      strip_trailing_slash(s_game_dir);
      strip_trailing_slash(s_save_dir);
  
@@ -5705,7 +6133,7 @@ index caf6390..91646cb 100644
  }
  
  BOOL xbox_translate_path(const char* xbox_path, xbox_host_char* host_path_buf, DWORD buf_size)
-@@ -566,6 +925,9 @@ BOOL xbox_translate_path(const char* xbox_path, xbox_host_char* host_path_buf, D
+@@ -566,6 +926,9 @@ BOOL xbox_translate_path(const char* xbox_path, xbox_host_char* host_path_buf, D
      if (!s_initialized)
          xbox_path_init(NULL, NULL);
  
@@ -5715,7 +6143,7 @@ index caf6390..91646cb 100644
      {
          char linked[512];
          if (resolve_symlink(xbox_path, linked, sizeof(linked)))
-@@ -573,10 +935,13 @@ BOOL xbox_translate_path(const char* xbox_path, xbox_host_char* host_path_buf, D
+@@ -573,10 +936,13 @@ BOOL xbox_translate_path(const char* xbox_path, xbox_host_char* host_path_buf, D
      }
  
      for (int i = 0; i < PATH_RULE_COUNT; i++) {
@@ -5731,7 +6159,7 @@ index caf6390..91646cb 100644
              sub_dir   = s_rules[i].sub_posix;
              goto translate;
          }
-@@ -616,6 +981,17 @@ translate:
+@@ -616,6 +982,17 @@ translate:
                  host_path_buf[--n] = '\0';
          }
  

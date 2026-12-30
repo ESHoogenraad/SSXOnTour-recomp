@@ -45,7 +45,7 @@ def refused(what, why, members):
 
 def files(mods):
     top = os.path.join(mods, 'graphics-menu')
-    return {os.path.relpath(os.path.join(d, n), top): open(os.path.join(d, n), 'rb').read()
+    return {os.path.relpath(os.path.join(d, n), top).replace(os.sep, '/'): open(os.path.join(d, n), 'rb').read()
             for d, _, names in os.walk(top) for n in names}
 
 
