@@ -26,6 +26,8 @@ What it adds:
   and soft player shadows, and switch mods, while you play.
 - **Mods list in the Windows launcher.**
 - **A script for upscaled textures on Windows**, made from your own copy of the game. See [docs/MODS.md](docs/MODS.md).
+- **A script for Nintendo Village**, the GameCube version of Last Call, made from your own GameCube disc (`.iso` or `.rvz`). See
+  [docs/MODS.md](docs/MODS.md#nintendo-village).
 
 ![The same view with the game's own textures and with the upscaled textures](docs/screenshots/compare-sky.jpg)
 
@@ -35,7 +37,7 @@ The settings menu, over a race that waits:
 
 ![The settings menu during a race: draw distance, detail distance, soft player shadows and the mods](docs/screenshots/settings-menu.jpg)
 
-**To play on Windows** you build it yourself, from your own North American Xbox copy. Get this branch, then follow
+**To play on Windows** you build the game yourself, from your own North American Xbox copy. Get this branch, then follow
 [docs/WINDOWS.md](docs/WINDOWS.md):
 
     git clone -b everything https://github.com/ESHoogenraad/SSXOnTour-recomp.git ssxot-recomp
@@ -44,8 +46,7 @@ On Linux the new parts compile and pass the tests, but I have not played them th
 
 **Ideas for later,** no promises:
 
-- Nintendo Village, the extra course of the GameCube version, made from your own GameCube disc.
-- Skies and visual effects from SSX Blur, made from your own Wii disc, each with its own switch.
+- Skies from SSX Blur as a mod, made from your own Wii disc.
 - PlayStation button icons, made from your own PlayStation 2 disc.
 - Softer course shadows and a softer mountain map in the script for upscaled textures.
 - Mirror mode: every course mirrored left to right.
