@@ -25,7 +25,8 @@ What it adds:
 - **Settings menu in the game** (Windows): F1, or Back + Start on a controller. Change draw distance, detail distance (LOD)
   and soft player shadows, and switch mods, while you play.
 - **Mods list in the Windows launcher.**
-- **A script for upscaled textures on Windows**, made from your own copy of the game. See [docs/MODS.md](docs/MODS.md).
+- **Upscaled textures on Windows, made as part of the build,** from your own copy of the game. See
+  [docs/WINDOWS.md](docs/WINDOWS.md).
 - **A script for Nintendo Village**, the GameCube version of Last Call, made from your own GameCube disc (`.iso` or `.rvz`). See
   [docs/MODS.md](docs/MODS.md#nintendo-village).
 
@@ -273,9 +274,9 @@ source code, make them with the two commands in [docs/MODS.md](docs/MODS.md#maki
      the paths of your `texdump` and `mods` folders. Add `realesrgan-x4plus` at the end for the general model; the
      default anime model is sharpest on menus and text.
 
-  On Windows, run `python tools\upscale_pack.py texdump mods\upscaled` instead, with `REALESRGAN` and `TEXCONV` set to
-  Real-ESRGAN's folder and to `texconv.exe`. It reads most textures straight from your game files, so step 1 is only
-  needed for the riders' outfits (`-` in place of `texdump` skips it). See [docs/MODS.md](docs/MODS.md).
+  On Windows, the first build makes the pack by itself, straight from your game files, and turns it on. You can skip that:
+  see [docs/WINDOWS.md](docs/WINDOWS.md). Only the riders' outfits have to be collected while you play:
+  see [docs/MODS.md](docs/MODS.md#upscaled-textures).
 
 - **Nintendo Village**: Last Call with the Nintendo signs of the GameCube version. You make it from your own GameCube disc
   of SSX On Tour (`.iso` or `.rvz`): `python3 tools/nintendo_village.py <disc> mods`. See

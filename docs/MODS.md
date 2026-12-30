@@ -64,10 +64,24 @@ alpha (flat white colour), so every menu word stayed blurry. **Observed** (one f
 side, 2026-10-26). Dump while playing every mode you want covered; the
 pack covers only the textures in the dump. A pack is made from your copy's art: keep it to yourself.
 
-On Windows, `tools/upscale_pack.py DUMP MOD [MODEL]` makes the same mod. It reads most textures straight from the game's
+On Windows, the first `tools\build.bat` makes the pack by itself ([docs/WINDOWS.md](WINDOWS.md)), all but the riders' outfits.
+To add those, collect them while you play, in a PowerShell window in the repository's folder, and run the setup again:
+
+```powershell
+$env:RECOMP_TEX_DUMP = "$PWD\texdump"; build\launcher.exe
+```
+
+Show every outfit you want covered, close the game, and then:
+
+```powershell
+python tools\upscale_setup.py texdump
+```
+
+As long as `work\upscale` is still there, only the new pictures are upscaled.
+
+The setup calls `tools/upscale_pack.py DUMP MOD [MODEL]`, which you can also run yourself. It reads most textures straight from the game's
 archives (`.big`, `.viv`, `.xsh`, `.ffn`, and the streamed `.xsb` courses inside them) and computes each key as the renderer
-does. The dump only has to hold the riders' outfits, which the game puts together while it runs; `-` means no dump. To
-make one, set `RECOMP_TEX_DUMP` to a folder's full path and start the launcher from the same window.
+does. The dump only has to hold the riders' outfits, which the game puts together while it runs; `-` means no dump.
 
 ```powershell
 $env:REALESRGAN = "C:\tools\realesrgan"; $env:TEXCONV = "C:\tools\texconv.exe"

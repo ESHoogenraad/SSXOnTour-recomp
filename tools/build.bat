@@ -34,5 +34,10 @@ cd /d "%~dp0.."
 if not exist %DIR%\build.ninja (
     cmake -S . -B %DIR% -G Ninja -DCMAKE_BUILD_TYPE=Release %FLAGS% || exit /b 1
 )
-cmake --build %DIR% --parallel %JOBS%
-exit /b %errorlevel%
+cmake --build %DIR% --parallel %JOBS% || exit /b 1
+rem Once, when there is no mods\upscaled yet: the upscaled textures (docs\WINDOWS.md).
+rem Never fails the build. set SSXOT_UPSCALE=0 to leave it out.
+if not "%DIR%"=="build" exit /b 0
+set "PY=..\xboxrecomp-ssxot\.venv\Scripts\python.exe"
+if exist "%PY%" "%PY%" tools\upscale_setup.py --auto
+exit /b 0
