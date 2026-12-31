@@ -491,11 +491,13 @@ static int off_target(const Nv2aTarget *t)
     return 1;
 }
 
+static int s_offscreen_now;            /* the last pick_target: a target of its own */
+
 /* The draw's target: an offscreen GPU target (1), the main target (1), or
  * neither (0: the executor draws it in software). */
 static int pick_target(const Nv2aTarget *t, int *offscreen)
 {
-    *offscreen = off_target(t);
+    *offscreen = s_offscreen_now = off_target(t);
     if (*offscreen)
         return 1;
     vkr_offscreen_done(s_vk);
@@ -659,6 +661,7 @@ static void bind_textures(VkrDrawState *st)
          * guest memory (which nothing writes any more). */
         tex = !ti.cube ? vkr_offscreen_tex(s_vk, ti.offset) : NULL;
         screen = !tex && (tex = screen_tex(&ti)) != NULL;
+        st->copies_screen |= screen && !s_offscreen_now;
         if (!tex)
             tex = vkr_tex_find(s_vk, ti.hash);
         if (s_stats) s_t[1] += now_ms() - t0;
@@ -1602,11 +1605,23 @@ static void scene_flip(void)
  * scene pass runs before it, so the HUD stays untouched (vkr_scene_run). */
 static int s_scene_ran;
 
+/* A monster trick draws the colour-corrected screen, then an untextured
+ * quad blended with ONE / CONSTANT_COLOR, then the rider and board.
+ * Both draws belong to the scene. Wait for the HUD to apply Ink. */
+static int scene_overlay(const VkrDrawState *st, uint32_t prim, uint32_t n)
+{
+    return st->copies_screen ||
+           (prim == 6 && n == 4 && !st->u.stage_program && !st->depth_write &&
+            st->blend_enable && st->blend_src == 1 && st->blend_dst == 0x8001 &&
+            st->write_mask == 7);
+}
+
 static void scene_before_2d(float w, float z)
 {
     /* w == 1 at the far plane is the backdrop (SSX 3's sky sprites, drawn
-     * between the terrain and the rocks, trees and riders), not the HUD */
-    if (!s_cam.valid || s_scene_ran || w != 1.0f || z >= (float)s_zmax * 0.999f)
+     * between the terrain and the rocks, trees and riders), not the HUD.
+     * Nor is a draw into a target of its own, where the pass can't run. */
+    if (!s_cam.valid || s_scene_ran || s_offscreen_now || w != 1.0f || z >= (float)s_zmax * 0.999f)
         return;
     s_scene_ran = 1;
     s_mb_at_draw = s_draw_no;
@@ -1665,7 +1680,7 @@ static const Nv2aVshOutput *world_sprite(const Nv2aVshOutput *v, uint32_t n)
 static void draw_out(uint32_t prim, const Nv2aVshOutput *v, uint32_t n, const uint32_t *idx, uint32_t k, const VkrDrawState *st)
 {
     double t2;
-    if (n)
+    if (n && !scene_overlay(st, prim, n))
         scene_before_2d(v[0].pos[3], v[0].pos[2]);
     t2 = s_stats ? now_ms() : 0;
     vkr_draw(s_vk, (const VkrVertex *)v, n, idx, k, st);
@@ -2019,7 +2034,7 @@ static int be_draw_vsh(const Nv2aTarget *t, uint32_t prim, const float *in, uint
             if (st.rider == 255) s_rider_sharp++; else s_rider_blur++;
         }
         s_draw_no++;
-        if (s_cam.valid && !s_scene_ran && n) {
+        if (s_cam.valid && !s_scene_ran && n && !scene_overlay(&st, prim, n)) {
             float z0 = 0.0f, w0 = vsh_first_w(in, p, &z0);
             scene_before_2d(w0, z0);
         }

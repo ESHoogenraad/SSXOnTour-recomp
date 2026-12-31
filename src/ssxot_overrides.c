@@ -501,133 +501,169 @@ static struct { uint32_t off; unsigned cap, peak, dropped; } s_lists[] = {
     {0x8C74, 0x080, 0, 0}, {0x8E7C, 0x040, 0, 0},
 };
 
-static int lists_have_room(uint32_t block, int first, int count, unsigned adding)
+static void lists_trace(void)
 {
-    int i, ok = 1;
-    for (i = first; i < first + count; i++) {
-        unsigned n = MEM32(block + s_lists[i].off) + adding;
-        if (n > s_lists[i].cap) {
-            if (!s_lists[i].dropped++)
-                fprintf(stderr, "[LISTS] visible list +%04X is full (%u entries): the rest is not drawn\n",
-                        s_lists[i].off, s_lists[i].cap);
-            ok = 0;
-        } else if (n > s_lists[i].peak) {
-            s_lists[i].peak = n;
-        }
-    }
-    if (cull_trace()) {
-        static DWORD last;
-        DWORD now = GetTickCount();
-        if (now - last >= 2000) {
-            last = now;
-            fprintf(stderr, "[LISTS] peak");
-            for (i = 0; i < (int)(sizeof s_lists / sizeof s_lists[0]); i++)
-                fprintf(stderr, " %u/%u", s_lists[i].peak, s_lists[i].cap);
-            fprintf(stderr, "\n");
-        }
-    }
-    return ok;
+    static DWORD last;
+    DWORD now;
+    unsigned i;
+    if (!cull_trace() || (now = GetTickCount()) - last < 2000)
+        return;
+    last = now;
+    fprintf(stderr, "[LISTS] peak");
+    for (i = 0; i < sizeof s_lists / sizeof s_lists[0]; i++)
+        fprintf(stderr, " %u/%u", s_lists[i].peak, s_lists[i].cap);
+    fprintf(stderr, "\n");
 }
 
-/* The writers that add every object of (cells, count), each cell's chain at
- * +off, next pointer first: count is cut to the cells that surely fit. 0 when
- * not even the first does. */
-static int cells_that_fit(int list, uint32_t off)
+static void list_peak(uint32_t block, int i)
 {
-    uint32_t cells = MEM32(g_esp + 4);
-    int i, count = (int)MEM32(g_esp + 8);
-    unsigned n = 0;
-    for (i = 0; i < count; i++) {
-        uint32_t node = MEM32(MEM32(cells + 8 * i) + off);
-        unsigned k = n;
-        for (; node && k < 0x1000u; node = MEM32(node))
-            k += (MEM32(node + 8) & 7u) == 7u;          /* the game's own test: loaded and shown */
-        if (!lists_have_room(g_ecx, list, 1, k))
-            break;
-        n = k;
+    unsigned n = MEM32(block + s_lists[i].off);
+    if (n > s_lists[i].peak)
+        s_lists[i].peak = n;
+}
+
+static void list_full(int i)
+{
+    if (!s_lists[i].dropped++)
+        fprintf(stderr, "[LISTS] visible list +%04X is full (%u entries): what does not fit is not drawn\n",
+                s_lists[i].off, s_lists[i].cap);
+}
+
+/* The writers that add one object to one of two lists, inside the view or
+ * across its edge, or to neither; only the game knows which. An entry past
+ * the end of a list lands on the next one's count: both are put back. */
+static void add_object(void (*writer)(void), int first)
+{
+    uint32_t block = g_ecx, end[2], next[2];
+    int i;
+    for (i = 0; i < 2; i++) {
+        end[i] = block + s_lists[first + i].off + 4 + 4 * s_lists[first + i].cap;
+        next[i] = MEM32(end[i]);
     }
-    if (i < count)
-        ST32(g_esp + 8, (uint32_t)i);
-    return i || count <= 0;
+    writer();
+    for (i = 0; i < 2; i++) {
+        uint32_t count = block + s_lists[first + i].off;
+        if (MEM32(count) > s_lists[first + i].cap) {
+            ST32(count, s_lists[first + i].cap);
+            ST32(end[i], next[i]);
+            list_full(first + i);
+        }
+        list_peak(block, first + i);
+    }
+    lists_trace();
+}
+
+/* The objects of a cell's chain (next pointer first) that the writer may add;
+ * it leaves out those that something hides. */
+enum { ANY = 0, SHOWN = 1, TYPE_7 = 2 };        /* what it asks of the word at +8 */
+static unsigned chain_length(uint32_t cell, uint32_t off, int which)
+{
+    uint32_t node = MEM32(MEM32(cell) + off);
+    unsigned n = 0;
+    for (; node && n < 0x1000u; node = MEM32(node)) {
+        uint32_t type = MEM32(node + 8);
+        n += which == ANY || (which == SHOWN ? (type & 7u) == 7u : type == 7u);
+    }
+    return n;
+}
+
+/* The writers that add the objects of (cells, count), each cell's chain at
+ * +off. When they may not all fit, the game's function gets the cells one by
+ * one: what it leaves out makes room, and only a cell that may not fit is
+ * dropped. */
+static void add_cells(void (*writer)(void), int list, uint32_t off, int which)
+{
+    uint32_t esp = g_esp, block = g_ecx, ret = MEM32(esp), cells = MEM32(esp + 4);
+    uint32_t have = block + s_lists[list].off;
+    int i, count = (int)MEM32(esp + 8);
+    unsigned n = MEM32(have);
+    for (i = 0; i < count && n <= s_lists[list].cap; i++)
+        n += chain_length(cells + 8 * i, off, which);
+    if (n <= s_lists[list].cap) {
+        writer();
+    } else {
+        for (i = 0; i < count; i++) {
+            if (MEM32(have) + chain_length(cells + 8 * i, off, which) > s_lists[list].cap) {
+                list_full(list);
+                continue;
+            }
+            g_esp = esp;
+            PUSH32(g_esp, 1);
+            PUSH32(g_esp, cells + 8 * i);
+            PUSH32(g_esp, ret);
+            g_ecx = block;
+            writer();
+        }
+        g_esp = esp + 12;
+    }
+    list_peak(block, list);
+    lists_trace();
 }
 
 extern void sub_000CF6A0_gen(void);
 void sub_000CF6A0(void)
 {
-    if (lists_have_room(MEM32(g_ecx), 0, 2, 1))
-        sub_000CF6A0_gen();
-    else
-        g_esp += 12;
+    uint32_t block = MEM32(g_ecx);
+    int i;
+    /* a cell of the terrain; it goes on to the cells below it, so it only
+     * starts with room in both lists */
+    for (i = 0; i < 2; i++) {
+        if (MEM32(block + s_lists[i].off) >= s_lists[i].cap) {
+            list_full(i);
+            g_esp += 12;
+            return;
+        }
+    }
+    sub_000CF6A0_gen();
+    list_peak(block, 0);
+    list_peak(block, 1);
+    lists_trace();
 }
 
 extern void sub_000C6D50_gen(void);
 void sub_000C6D50(void)
 {
-    if (lists_have_room(g_ecx, 2, 2, 1))
-        sub_000C6D50_gen();
-    else
-        g_esp += 12;
+    add_object(sub_000C6D50_gen, 2);
 }
 
 extern void sub_000C6E70_gen(void);
 void sub_000C6E70(void)
 {
-    if (lists_have_room(g_ecx, 2, 1, 1))
-        sub_000C6E70_gen();
-    else
-        g_esp += 12;
+    add_object(sub_000C6E70_gen, 2);
 }
 
 extern void sub_000C6EC0_gen(void);
 void sub_000C6EC0(void)
 {
-    if (lists_have_room(g_ecx, 4, 2, 1))
-        sub_000C6EC0_gen();
-    else
-        g_esp += 12;
+    add_object(sub_000C6EC0_gen, 4);
 }
 
 extern void sub_000C7010_gen(void);
 void sub_000C7010(void)
 {
-    if (lists_have_room(g_ecx, 6, 2, 1))
-        sub_000C7010_gen();
-    else
-        g_esp += 12;
+    add_object(sub_000C7010_gen, 6);
 }
 
 extern void sub_000C7110_gen(void);
 void sub_000C7110(void)
 {
-    if (lists_have_room(g_ecx, 6, 1, 1))
-        sub_000C7110_gen();
-    else
-        g_esp += 12;
+    add_object(sub_000C7110_gen, 6);
 }
 
 extern void sub_000C72A0_gen(void);
 void sub_000C72A0(void)
 {
-    if (cells_that_fit(2, 0x20))
-        sub_000C72A0_gen();
-    else
-        g_esp += 12;
+    add_cells(sub_000C72A0_gen, 2, 0x20, SHOWN);
 }
 
 extern void sub_000C7320_gen(void);
 void sub_000C7320(void)
 {
-    if (cells_that_fit(4, 0x24))
-        sub_000C7320_gen();
-    else
-        g_esp += 12;
+    add_cells(sub_000C7320_gen, 4, 0x24, ANY);
 }
 
 extern void sub_000C7380_gen(void);
 void sub_000C7380(void)
 {
-    if (cells_that_fit(6, 0x28))
-        sub_000C7380_gen();
-    else
-        g_esp += 12;
+    add_cells(sub_000C7380_gen, 6, 0x28, TYPE_7);
 }

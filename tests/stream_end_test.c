@@ -45,7 +45,10 @@ UNUSED(sub_0009D060_gen) UNUSED(sub_0021E575_gen) UNUSED(sub_00221F4C_gen) UNUSE
 UNUSED(sub_00226C8E_gen) UNUSED(sub_0022CF1C_gen) UNUSED(sub_002C0886_gen) UNUSED(sub_002C2730_gen)
 UNUSED(sub_002D5733_gen) UNUSED(sub_002E2AA1_gen) UNUSED(gfx_menu_register)
 UNUSED(xbox_DspAckAdd) UNUSED(xbox_FramebufferSetGammaRamp)
-UNUSED(xbox_Nv2aSwmHandled) UNUSED(GetTickCount)
+UNUSED(xbox_Nv2aSwmHandled)
+#ifndef _WIN32
+UNUSED(GetTickCount)
+#endif
 UNUSED(sub_001D84F0_gen)
 
 static int fails;
@@ -134,80 +137,135 @@ static int moon_hidden(uint32_t from, float x, float w)
     return g_eax != 0;
 }
 
-/* The nine list writers. Six add one entry, to one list or to two; three add
- * the objects of (cells, count), each cell's chain at +off. The lists stand
- * one behind the other: count, then the entries, of 8 bytes in the first two
- * and of 4 in the others. */
-static int s_appended;
-#define ONE(name)   void name(void); void name##_gen(void) { s_appended++; g_esp += 12; }
-#define CHAIN(name) void name(void); void name##_gen(void) { s_appended += (int)MEM32(g_esp + 8); g_esp += 12; }
-ONE(sub_000CF6A0) ONE(sub_000C6D50) ONE(sub_000C6E70) ONE(sub_000C6EC0) ONE(sub_000C7010) ONE(sub_000C7110)
-CHAIN(sub_000C72A0) CHAIN(sub_000C7320) CHAIN(sub_000C7380)
+/* Model actual writes, including the first word past a full list. */
 static const uint32_t k_list[] = {0x0054, 0x2058, 0x345C, 0x5460, 0x6468, 0x846C, 0x8C74, 0x8E7C, 0x8F80};
-static const uint32_t k_room[] = {1024, 640, 2048, 1024, 2048, 512, 128, 64};
-static const struct { void (*writer)(void); int first, lists; uint32_t chain; } k_writer[] = {
-    {sub_000CF6A0, 0, 2, 0}, {sub_000C6D50, 2, 2, 0}, {sub_000C6E70, 2, 1, 0}, {sub_000C6EC0, 4, 2, 0},
-    {sub_000C7010, 6, 2, 0}, {sub_000C7110, 6, 1, 0},
-    {sub_000C72A0, 2, 1, 0x20}, {sub_000C7320, 4, 1, 0x24}, {sub_000C7380, 6, 1, 0x28},
-};
+static const uint32_t k_room[] = {1024, 640, 2048, 1024, 2048, 512, 128, 64, 256};
+static int destination;
+static uint32_t hidden;
 
-static int appended(void (*writer)(void), uint32_t self, uint32_t list, uint32_t entries, uint32_t count)
+static void append(int i, uint32_t value)
 {
-    ST32(LISTS + list, entries);
+    uint32_t at = LISTS + k_list[i], n = MEM32(at);
+    ST32(at + 4 + n * (i < 2 ? 8 : 4), value);
+    ST32(at, n + 1);
+}
+
+static void chain(uint32_t off, int list)
+{
+    uint32_t cell = MEM32(g_esp + 4), count = MEM32(g_esp + 8), node;
+    expect("the cell writer gets its block", g_ecx == LISTS);
+    for (; count; count--, cell += 8) {
+        for (node = MEM32(MEM32(cell) + off); node; node = MEM32(node)) {
+            uint32_t flags = MEM32(node + 8);
+            if (off == 0x28 && flags == 8 && MEM32(LISTS + k_list[8]) < 256)
+                append(8, node);
+            if (off == 0x20 && (flags & 7) != 7) continue;
+            if (off == 0x28 && flags != 7) continue;
+            if (MEM32(cell + 4) && node == hidden) continue;
+            append(list, node);
+        }
+    }
+    g_ecx = 0;
+    g_esp += 12;
+}
+
+#define ONE(name) void name(void); void name##_gen(void) { if (destination >= 0) append(destination, ARG); g_esp += 12; }
+#define CHAIN(name, off, i) void name(void); void name##_gen(void) { chain(off, i); }
+ONE(sub_000CF6A0) ONE(sub_000C6D50) ONE(sub_000C6E70) ONE(sub_000C6EC0) ONE(sub_000C7010) ONE(sub_000C7110)
+CHAIN(sub_000C72A0, 0x20, 2) CHAIN(sub_000C7320, 0x24, 4) CHAIN(sub_000C7380, 0x28, 6)
+
+static void invoke(void (*writer)(void), uint32_t self, uint32_t count)
+{
     g_ecx = self;
     g_esp = STACK;
-    ST32(g_esp + 4, CELLS);
-    ST32(g_esp + 8, count);
-    s_appended = 0;
+    ST32(STACK, 0x1234);
+    ST32(STACK + 4, CELLS);
+    ST32(STACK + 8, count);
     writer();
-    expect("a list writer leaves the stack as the game's does", g_esp == STACK + 12);
-    return s_appended;
+    expect("stack balanced", g_esp == STACK + 12);
 }
 
 static void check_lists(void)
 {
-    uint32_t i, k;
-    int w;
-    for (i = 0; i < 8; i++)
-        expect("a list ends before the next one", k_list[i] + 4 + k_room[i] * (i < 2 ? 8 : 4) <= k_list[i + 1]);
-    /* two cells: a chain of three, two of them loaded and shown; a chain of one */
+    static const struct { void (*writer)(void); int first, lists; } one[] = {
+        {sub_000CF6A0, 0, 2}, {sub_000C6D50, 2, 2}, {sub_000C6E70, 2, 1},
+        {sub_000C6EC0, 4, 2}, {sub_000C7010, 6, 2}, {sub_000C7110, 6, 1},
+    };
+    const uint32_t a = CELLS + 0x40, b = CELLS + 0x50, c = CELLS + 0x60, d = CELLS + 0xB0;
+    const uint32_t full = LISTS + 0x6468, next = LISTS + 0x846C;
+    unsigned w, i;
+    memset(s_wide_ram, 0, sizeof s_wide_ram);
     ST32(ARG, LISTS);
     ST32(CELLS, CELLS + 0x10);
     ST32(CELLS + 8, CELLS + 0x80);
-    for (i = 0; i < 3; i++) {
-        ST32(CELLS + 0x40 + 0x10 * i, i < 2 ? CELLS + 0x50 + 0x10 * i : 0);
-        ST32(CELLS + 0x48 + 0x10 * i, i == 1 ? 3 : 7);
+    for (i = 0x20; i <= 0x28; i += 4) {
+        ST32(CELLS + 0x10 + i, a);
+        ST32(CELLS + 0x80 + i, d);
     }
-    ST32(CELLS + 0xB0, 0);
-    ST32(CELLS + 0xB8, 7);
-    for (w = 0; w < 9; w++) {
-        void (*f)(void) = k_writer[w].writer;
-        uint32_t self = w ? LISTS : ARG;            /* the first one gets a pointer to the block */
-        for (i = 0; i < 8; i++)
-            ST32(LISTS + k_list[i], 0);
-        for (k = 0x20; k <= 0x28; k += 4) {         /* the chains of its own kind of object only */
-            ST32(CELLS + 0x10 + k, k == k_writer[w].chain ? CELLS + 0x40 : 0);
-            ST32(CELLS + 0x80 + k, k == k_writer[w].chain ? CELLS + 0xB0 : 0);
+    ST32(a, b); ST32(b, c);
+    ST32(a + 8, 7); ST32(b + 8, 3); ST32(c + 8, 7); ST32(d + 8, 7);
+
+    /* With two slots left, counting only 7,3,7's two sevens would overwrite next. */
+    ST32(next, 37);
+    ST32(full, 2046);
+    invoke(sub_000C7320, LISTS, 2);
+    expect("+24: adjacent count survives", MEM32(next) == 37);
+    expect("+24: later small cell survives", MEM32(full) == 2047 && MEM32(full + 4 * 2047) == d);
+    ST32(next, 37);
+    ST32(full, 2045);
+    invoke(sub_000C7320, LISTS, 2);
+    expect("+24: exact fit includes the middle node", MEM32(full) == 2048 && MEM32(full + 4 * 2046) == a &&
+           MEM32(full + 4 * 2047) == b && MEM32(full + 4 * 2048) == c && MEM32(next) == 37);
+    ST32(full, 2048);
+    invoke(sub_000C7320, LISTS, 1);
+    expect("+24: full", MEM32(full) == 2048 && MEM32(next) == 37);
+    ST32(full, 2045);
+    ST32(CELLS + 4, 1);
+    hidden = b;
+    invoke(sub_000C7320, LISTS, 2);
+    expect("+24: rejection frees space for next cell", MEM32(full) == 2048 && MEM32(full + 4 * 2048) == d);
+    ST32(CELLS + 4, 0);
+    ST32(b + 8, 15);
+    ST32(c + 8, 8);
+    ST32(LISTS + 0x345C, 2046);
+    invoke(sub_000C72A0, LISTS, 1);
+    expect("+20: low three bits", MEM32(LISTS + 0x345C) == 2048);
+    ST32(LISTS + 0x8C74, 127);
+    invoke(sub_000C7380, LISTS, 1);
+    expect("+28: exact type and separate type 8", MEM32(LISTS + 0x8C74) == 128 && MEM32(LISTS + 0x8F80) == 1);
+
+    ST32(a + 8, 8);
+    ST32(LISTS + 0x8F80, 255);
+    invoke(sub_000C7380, LISTS, 1);
+    expect("+28: type 8 uses its own last slot even with the type 7 list full", MEM32(LISTS + 0x8F80) == 256);
+
+    for (i = 0; i < 8; i++)
+        expect("lists do not overlap", k_list[i] + 4 + k_room[i] * (i < 2 ? 8 : 4) <= k_list[i+1]);
+    for (w = 0; w < sizeof one / sizeof one[0]; w++) {
+        int first = one[w].first;
+        for (destination = first; destination < first + one[w].lists; destination++) {
+            uint32_t self = w ? LISTS : ARG, at = LISTS + k_list[destination];
+            uint32_t cap = k_room[destination], end = at + 4 + cap * (w ? 4 : 8);
+            for (i = 0; i < 9; i++) ST32(LISTS + k_list[i], k_room[i]);
+            if (!w) ST32(LISTS + k_list[destination ^ 1], 0);
+            ST32(at, cap - 1);
+            invoke(one[w].writer, self, 0);
+            expect("last slot used even with sibling full for objects", MEM32(at) == cap);
+            ST32(end, 11);
+            invoke(one[w].writer, self, 0);
+            expect("full list and neighbouring word intact", MEM32(at) == cap && MEM32(end) == 11);
         }
-        for (i = (uint32_t)k_writer[w].first; i < (uint32_t)(k_writer[w].first + k_writer[w].lists); i++) {
-            uint32_t list = k_list[i], room = k_room[i];
-            if (k_writer[w].chain) {
-                expect("chains that fit are added", appended(f, self, list, room - 3, 2) == 2);
-                expect("the cells that fit are added", appended(f, self, list, room - 2, 2) == 1);
-                expect("a chain that does not fit is not", appended(f, self, list, room - 1, 2) == 0);
-            } else {
-                expect("the last free entry is used", appended(f, self, list, room - 1, 0) == 1);
-                expect("a full list gets no more", appended(f, self, list, room, 0) == 0);
-            }
-            ST32(LISTS + list, 0);
+        if (w) {
+            uint32_t left = LISTS + k_list[first], right = LISTS + k_list[first + 1];
+            destination = -1;
+            ST32(left, 19);
+            ST32(right, 23);
+            invoke(one[w].writer, LISTS, 0);
+            expect("rejection leaves both lists alone", MEM32(left) == 19 && MEM32(right) == 23);
         }
-        /* full lists that it does not write to are no reason to stop */
-        for (i = 0; i < 8; i++)
-            ST32(LISTS + k_list[i], (int)i < k_writer[w].first || (int)i >= k_writer[w].first + k_writer[w].lists
-                                    ? k_room[i] : 0);
-        expect("a writer looks at its own lists only", appended(f, self, k_list[k_writer[w].first], 0, 1) == 1);
     }
 }
+
 
 static void check_widescreen(void)
 {
