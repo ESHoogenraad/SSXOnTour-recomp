@@ -322,9 +322,11 @@ void hud_halves(HudBox *box, int n, float gw)
 #define ACROSS(b) ((b)->x0 < mid - 1.0f && (b)->x1 > mid + 1.0f)
     EACH_PAIR(p, q, i, j)
         if (glyph[i] != glyph[j] && hud_near(&box[i], &box[j], HUD_TOUCH_PX)) {
-            const HudBox *b = &box[glyph[i] ? j : i];
-            if (!ACROSS(b) && hud_picture(b))
-                pic[glyph[i] ? i : j] = 1;
+            int t = glyph[i] ? i : j, o = glyph[i] ? j : i;
+            /* A meter is drawn before its strokes. A notification drawn later
+             * over the clock must not take half the digits to the edge. */
+            if (o < t && !ACROSS(&box[o]) && hud_picture(&box[o]))
+                pic[t] = 1;
         }
     for (i = 0; i < n; i++) {
         int k = hud_root(run, i);

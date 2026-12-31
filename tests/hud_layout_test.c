@@ -374,6 +374,25 @@ int main(void)
         CHECK(placed[i] == (b.x0 >= 344 && b.y0 >= 37 && b.y1 <= 100 && i > 44 ? 0.25f : placed[i]));
         CHECK(placed[i] == (b.x0 >= 232 && b.x1 <= 409 && i < 36 ? 0.0f : placed[i]));      /* "Lead by", the clock */
     }
+    /* A notification grows over the rightmost clock digits in split screen.
+     * Each half draws the same clock, clipped at the divider. */
+    {
+        static const HudBox clock[] = {
+            {316.9f,323.1f,-5.8f,240}, {355.7f,367.7f,42.8f,62.6f}, {342,353.9f,42.8f,62.6f},
+            {336.5f,340.1f,59,61.7f}, {323.1f,336,42.8f,62.6f}, {310.3f,321.3f,42.8f,61.7f},
+            {303.4f,308,46.4f,59.9f}, {290.1f,301.1f,42.8f,61.7f}, {276.3f,287.3f,42.8f,61.7f},
+        };
+        HudBox boxes[2 * N(clock) + 3];
+        int n = 2 * N(clock);
+        memcpy(boxes, clock, sizeof clock);
+        memcpy(boxes + N(clock), clock, sizeof clock);
+        boxes[n] = (HudBox){389.9f,593.6f,40.7f,99.9f};
+        boxes[n+1] = (HudBox){348.3f,399.6f,42,95.2f};
+        boxes[n+2] = (HudBox){336.5f,412.3f,28.3f,108.9f};
+        layout_split(boxes, n + 3);
+        for (int i = 0; i < n + 3; i++)
+            CHECK(placed[i] == (i < n ? 0.0f : 0.25f));
+    }
     /* The marker's rays go with the marker. */
     layout_split(k_split_rays, N(k_split_rays));
     for (int i = 0; i < N(k_split_rays); i++) {
