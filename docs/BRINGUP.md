@@ -59,6 +59,10 @@ gives a different camera, and the ink lines came and went. Verified with `RECOMP
 The pass runs before the first 2D draw. In a monster trick that is not the HUD: the game draws a colour-corrected copy of
 the screen, an untextured full-screen quad blended with ONE / CONSTANT_COLOR, and then the rider and board, so the rider
 had no outline. `scene_overlay` skips those two. Seen in the drawing order of a monster trick on Windows.
+In frames without a usable slope (high in the air, around a jump's photo) the fit gives no camera, and the lines went
+away for 0.7 to 0.9 s in a recorded ride. The ink then uses the last camera of the ride, up to 300 frames old and without
+motion blur: it only needs distances between pixels, which a turned camera doesn't change. Checked in a hidden race with
+the camera left out now and then; not yet seen at a photo.
 
 `RECOMP_SKIP_INTRO` (default on) skips the EA logo and intro movie through `RECOMP_EMPTY_FILES`, which serves
 matching game files as empty (`tests/kernel_mods`). Verified.

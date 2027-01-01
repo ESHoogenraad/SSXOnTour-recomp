@@ -1201,6 +1201,9 @@ static struct {
 static double s_cam_inv[4][4];  /* the last fitted camera's inverse */
 static uint32_t s_rider_sharp, s_rider_blur;  /* rider draws (RECOMP_MBLUR_TRACE) */
 static int s_cam_inv_ok;
+static double s_cam_last_m[4][4], s_cam_last_eye[3];    /* the last camera fitted, for scene_camera_ready */
+static unsigned s_cam_last_frame, s_world_draws;        /* depth-writing 3D draws of this frame */
+static int s_cam_last_ok, s_cam_held;                   /* held: this frame uses the last camera */
 static uint32_t s_cam_prog;      /* the program the camera was fitted from (trace) */
 static int inv4(double a[4][4], double r[4][4]);
 
@@ -1336,6 +1339,33 @@ static void scene_camera(const float *in, const Nv2aVshProgram *p)
     s_cam.valid = 1;
     s_cam_prog = p->hash;
     s_cam_inv_ok = inv4(s_cam.m, s_cam_inv);
+    memcpy(s_cam_last_m, s_cam.m, sizeof s_cam_last_m);
+    memcpy(s_cam_last_eye, s_cam.eye, sizeof s_cam_last_eye);
+    s_cam_last_frame = s_spike_frame;
+    s_cam_last_ok = 1;
+}
+
+/* The camera for the scene pass. A view without usable terrain (a photo jump
+ * looking up at the rider) fits none, and the frame went without Ink. Ink
+ * reads distances only, so the last camera of this ride, up to
+ * CAM_HOLD_FRAMES old, serves while the world is being drawn. */
+#define CAM_HOLD_FRAMES 300u
+#define CAM_HOLD_DRAWS 8u
+static int scene_camera_ready(void)
+{
+    if (s_cam.valid)
+        return 1;
+    if (!ssx3_InGame()) {
+        s_cam_last_ok = 0;
+        return 0;
+    }
+    if (!s_cam_last_ok || s_world_draws < CAM_HOLD_DRAWS
+        || s_spike_frame - s_cam_last_frame > CAM_HOLD_FRAMES)
+        return 0;
+    memcpy(s_cam.m, s_cam_last_m, sizeof s_cam.m);
+    memcpy(s_cam.eye, s_cam_last_eye, sizeof s_cam.eye);
+    s_cam.valid = s_cam_held = 1;
+    return 1;
 }
 
 /* Which rider a rider draw is: its first vertex, taken back to the world
@@ -1458,6 +1488,8 @@ static void scene_flip(void)
     if (s_scene_sent)
         return;
     s_scene_sent = 1;
+    if (s_cam_held)
+        have_prev = 0;                  /* not this frame's camera: no motion to blur */
     memset(&sc, 0, sizeof sc);
     for (r = 0; r < 4; r++) {
         for (k = 0; k < 3; k++) me[r][k] = s_cam.m[r][k];
@@ -1597,7 +1629,7 @@ static void scene_flip(void)
     s_mb_off_next = 0;
     memcpy(prev, s_cam.m, sizeof prev);
     memcpy(prev_eye, s_cam.eye, sizeof prev_eye);
-    have_prev = 1;
+    have_prev = !s_cam_held;
     vkr_scene_set(s_vk, &sc);
 }
 
@@ -1621,7 +1653,8 @@ static void scene_before_2d(float w, float z)
     /* w == 1 at the far plane is the backdrop (SSX 3's sky sprites, drawn
      * between the terrain and the rocks, trees and riders), not the HUD.
      * Nor is a draw into a target of its own, where the pass can't run. */
-    if (!s_cam.valid || s_scene_ran || s_offscreen_now || w != 1.0f || z >= (float)s_zmax * 0.999f)
+    if (s_scene_ran || s_offscreen_now || w != 1.0f || z >= (float)s_zmax * 0.999f
+        || !scene_camera_ready())
         return;
     s_scene_ran = 1;
     s_mb_at_draw = s_draw_no;
@@ -1682,6 +1715,8 @@ static void draw_out(uint32_t prim, const Nv2aVshOutput *v, uint32_t n, const ui
     double t2;
     if (n && !scene_overlay(st, prim, n))
         scene_before_2d(v[0].pos[3], v[0].pos[2]);
+    if (n && st->depth_write && !s_offscreen_now && v[0].pos[3] != 1.0f)
+        s_world_draws++;
     t2 = s_stats ? now_ms() : 0;
     vkr_draw(s_vk, (const VkrVertex *)v, n, idx, k, st);
     if (s_stats) { s_t[3] += now_ms() - t2; s_n[0]++; }
@@ -2034,10 +2069,13 @@ static int be_draw_vsh(const Nv2aTarget *t, uint32_t prim, const float *in, uint
             if (st.rider == 255) s_rider_sharp++; else s_rider_blur++;
         }
         s_draw_no++;
-        if (s_cam.valid && !s_scene_ran && n && !scene_overlay(&st, prim, n)) {
+        if ((s_cam.valid || s_world_draws >= CAM_HOLD_DRAWS) && !s_scene_ran && n
+            && !scene_overlay(&st, prim, n)) {
             float z0 = 0.0f, w0 = vsh_first_w(in, p, &z0);
             scene_before_2d(w0, z0);
         }
+        if (n && st.depth_write && !offscreen)
+            s_world_draws++;
         if (s_progs != 0 && n) {
             float z0 = 0.0f;
             progs_note(p->hash, vsh_first_w(in, p, &z0));
@@ -2497,7 +2535,17 @@ static void be_flip(const Nv2aTarget *t)
     }
     tf = s_stats ? now_ms() : 0;
     progs_flip();
+    scene_camera_ready();               /* no 2D draw came: the pass runs at the flip */
     scene_flip();
+    {
+        static unsigned held;
+        if (s_cam_held)
+            held++;
+        else if (held) {
+            log_msg(LOG_DEBUG, "VKR", "scene camera held for %u frame(s), up to flip %u", held, s_spike_frame - 1);
+            held = 0;
+        }
+    }
     s_draw_total = s_draw_no;
     s_draw_no = 0;
     j.shot = mbtest_flip();
@@ -2516,7 +2564,8 @@ static void be_flip(const Nv2aTarget *t)
     pthread_cond_signal(&s_job_cond);
     pthread_mutex_unlock(&s_job_lock);
     s_dirty = 0;
-    s_cam.valid = 0;
+    s_cam.valid = s_cam_held = 0;
+    s_world_draws = 0;
     s_scene_sent = s_scene_ran = 0;
     follow_window();
     live_test();
