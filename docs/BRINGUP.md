@@ -56,6 +56,9 @@ vertex program. This game's terrain is `BF72911C`: drawn in every race frame, al
 is the default for `RECOMP_SCENE_VSH`. `C4F7A68E` looks plausible but draws objects with their own model matrices: each draw
 gives a different camera, and the ink lines came and went. Verified with `RECOMP_CAMFIT_TRACE=1` and
 `tools/camfit_score.py` in a headless race (other programs agree too, but appear in fewer frames), and screenshots with Ink on.
+The pass runs before the first 2D draw. In a monster trick that is not the HUD: the game draws a colour-corrected copy of
+the screen, an untextured full-screen quad blended with ONE / CONSTANT_COLOR, and then the rider and board, so the rider
+had no outline. `scene_overlay` skips those two. Seen in the drawing order of a monster trick on Windows.
 
 `RECOMP_SKIP_INTRO` (default on) skips the EA logo and intro movie through `RECOMP_EMPTY_FILES`, which serves
 matching game files as empty (`tests/kernel_mods`). Verified.
@@ -89,7 +92,11 @@ matching game files as empty (`tests/kernel_mods`). Verified.
 - Visible lists: `sub_000CF6A0`, `sub_000C6D50` and the functions after it append to fixed arrays in one block
   (capacities in `ssxot_overrides.c`, worked out from the offsets); only the list at +0x8F80 is checked by the
   game. Overflowing them crashed a test that kept every box. The wrappers drop what does not fit and say so once
-  (`[LISTS]`); `RECOMP_CULL_TRACE=1` logs the peaks.
+  (`[LISTS]`); `RECOMP_CULL_TRACE=1` logs the peaks. Read in the code: a single object goes to one of two lists or to
+  neither (`sub_000C6D50`, `sub_000C6EC0`, `sub_000C7010`); of a cell's chains `sub_000C72A0` adds what has
+  (flags & 7) == 7, `sub_000C7320` everything, `sub_000C7380` what has flags 7 exactly, all minus what
+  `sub_0001EED0` finds hidden. Near the end of a list an object can still be left out. Fullest in seven Windows
+  sessions: 446 of 640, 312 of 512, 34 of 128 and 44 of 64.
 - GPU visibility tests (`sub_001EC060` queues, `sub_001D48F0` reads) always answer 0 pixels with the Vulkan
   renderer, read in the code, so lamp halos that ask for one probably stay hidden. Not fixed, at any aspect.
 - Game state, found by diffing `.data` snapshots labelled by screenshot (`tools/snap_data.py`) and then reading
