@@ -27,6 +27,8 @@ What it adds:
 - **Mods list in the Windows launcher.**
 - **Upscaled textures on Windows, made as part of the build,** from your own copy of the game. See
   [docs/WINDOWS.md](docs/WINDOWS.md).
+- **A script for the sunset sky of SSX Blur** behind Roadkill, B & E and Last Call, made from your own Wii disc (`.rvz`). See
+  [docs/MODS.md](docs/MODS.md#ssx-blur-sunset-sky).
 - **A script for Nintendo Village**, the GameCube version of Last Call, made from your own GameCube disc (`.iso` or `.rvz`). See
   [docs/MODS.md](docs/MODS.md#nintendo-village).
 
@@ -281,6 +283,9 @@ source code, make them with the two commands in [docs/MODS.md](docs/MODS.md#maki
 - **Nintendo Village**: Last Call with the Nintendo signs of the GameCube version. You make it from your own GameCube disc
   of SSX On Tour (`.iso` or `.rvz`): `python3 tools/nintendo_village.py <disc> mods`. See
   [docs/MODS.md](docs/MODS.md#nintendo-village).
+
+- **SSX Blur sunset sky**: the mountains of SSX Blur behind Roadkill, B & E and Last Call. You make it from your own Wii disc
+  of SSX Blur (`.rvz`): `python3 tools/blur_sky.py <disc> mods`. See [docs/MODS.md](docs/MODS.md#ssx-blur-sunset-sky).
 
 ## Play on another computer
 

@@ -108,7 +108,7 @@ def test_refpack():
 
 
 def test_pictures():
-    a = nv.decode(picture(808), 808)
+    a = nv.decode(picture(808), (128, 64))
     check(a.shape == (64, 128, 4) and a[5, :4].tolist() == [[255, 0, 0, 255], [0, 0, 255, 255], [170, 0, 85, 255], [85, 0, 170, 255]],
           'CMPR: %r' % a[5, :4].tolist())
     c = nv.rgb5a3(np.array([0xFFFF, 0x8000, 0x0F00, 0x7F00]))

@@ -304,6 +304,8 @@ else()
         add_test(NAME xiso_extract_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/xiso_extract_test.py)
         # Nintendo Village from a GameCube disc (tools/nintendo_village.py; needs numpy, else it skips).
         add_test(NAME nintendo_village_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/nintendo_village_test.py)
+        # The sky of SSX Blur from a Wii disc (tools/blur_sky.py; needs numpy, else it skips).
+        add_test(NAME blur_sky_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/blur_sky_test.py)
         # The upscaled textures after a Windows build (tools/upscale_setup.py), without the upscaling itself.
         add_test(NAME upscale_setup_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/upscale_setup_test.py)
         # The setup driver (tools/release/setup_in_container.sh), with a stub podman.

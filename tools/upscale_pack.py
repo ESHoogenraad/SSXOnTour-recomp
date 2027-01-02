@@ -383,10 +383,15 @@ def photo(v):                                                   # courses, and t
     return group(v) == "world" or "|bg0.xsh:" in v[3][0]
 
 
+def bolder():
+    with open(os.path.join(HERE, "upscale_bolder.txt")) as f:
+        return {key for line in f if not line.startswith("#") for key in line.split()}
+
+
 def merge(work, todo):
     """Colour and alpha together again. A result that, shrunk back, is not the original (grain, a soft glow) is left
     out: the game then shows its own."""
-    out = []
+    out, bold = [], bolder()
 
     def one(item):
         key, v = item
@@ -396,7 +401,7 @@ def merge(work, todo):
         c = read_png(f"{work}/{UP}/{g}/{key}.png")[:, :, :3].astype(np.float32)
         if photo(v):
             c = natural(c, np.pad(a[:, :, 2::-1], ((PAD, PAD), (PAD, PAD), (0, 0)), "wrap" if group(v) == "world" else "edge"),
-                        2, int(key[:8], 16))
+                        2, int(key[:8], 16), .25 if key in bold else .5)
         o[:, :, :3] = c[p:-p, p:-p, ::-1]
         o[:, :, 3] = read_png(f"{work}/{UP}/{g}_a/{key}.png")[p:-p, p:-p, 0] if has_alpha(a) else a[0, 0, 3]
         d, q = np.abs(o.reshape(h, 4, w, 4, 4).astype(np.float32).mean((1, 3)) - a), a[:, :, 3:] / 255

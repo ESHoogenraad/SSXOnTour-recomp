@@ -6,8 +6,8 @@
 GAMECUBE_DISC: your disc as .iso (or .gcm) or as Dolphin's .rvz. MODS_DIR: the game's mods folder; the mod is written
 to MODS_DIR/nintendo-village. --game: the game's data folder (default game/data).
 Needs numpy. An .rvz also needs Python 3.14, or the package zstandard with an older Python.
-With REALESRGAN=<folder of Real-ESRGAN ncnn-vulkan, with its models> the pictures become 4x larger; without it they
-stay as they are on the disc.
+The pictures become 4x larger with Real-ESRGAN: the one that tools/upscale_setup.py fetched, or
+REALESRGAN=<folder of Real-ESRGAN ncnn-vulkan, with its models>. Without it they stay as they are on the disc.
 
 On the GameCube, Last Call is Nintendo Village: the same course with other pictures on its signs and screens. The mod
 holds those pictures. Some of the pictures they replace also hang on other courses, and a texture mod knows a picture
@@ -16,6 +16,7 @@ by one pixel. This script holds nothing from either disc, only places and keys. 
 """
 import argparse
 import bz2
+import concurrent.futures as cf
 import hashlib
 import os
 import shutil
@@ -91,6 +92,21 @@ def zstd_decompress():
                  "Or convert the disc to .iso in Dolphin (right-click the game, Convert File).")
 
 
+def unpack_runs(b):
+    """Runs of data and of the disc's padding"""
+    out, p = [], 0
+    while p < len(b):
+        m = struct.unpack(">I", b[p:p + 4])[0]
+        p += 4
+        if m >> 31:                                             # padding is made from a seed; no file holds any
+            out.append(bytes(m & 0x7FFFFFFF))
+            p += 68
+        else:
+            out.append(b[p:p + m])
+            p += m
+    return b"".join(out)
+
+
 class Rvz:
     """Dolphin's compressed disc: https://github.com/dolphin-emu/dolphin/blob/master/docs/WiaAndRvz.md"""
 
@@ -120,18 +136,8 @@ class Rvz:
             b = self.at(at * 4, n & 0x7FFFFFFF)
             if n >> 31:
                 b = self.unpack(b)
-            if packed:                                          # runs of data and of the disc's padding
-                out, p = [], 0
-                while p < len(b):
-                    m = struct.unpack(">I", b[p:p + 4])[0]
-                    p += 4
-                    if m >> 31:                                 # padding is made from a seed; no file holds any
-                        out.append(bytes(m & 0x7FFFFFFF))
-                        p += 68
-                    else:
-                        out.append(b[p:p + m])
-                        p += m
-                b = b"".join(out)
+            if packed:
+                b = unpack_runs(b)
             self.last = i, b or bytes(size)
         return self.last[1]
 
@@ -176,10 +182,10 @@ def open_disc(path):
     return disc
 
 
-def disc_file(disc, want):
-    """-> (offset, size) of a file, from the disc's file table"""
+def disc_file(disc, want, unit=1):
+    """-> (offset, size) of a file, from the disc's file table. unit: 4 on the Wii, which counts offsets in fours"""
     at, size = struct.unpack(">II", disc.read(0x424, 8))
-    t = disc.read(at, size)
+    t = disc.read(at * unit, size * unit)
     n = struct.unpack(">I", t[8:12])[0]
     folders = [(n, "")]
     for i in range(1, n):
@@ -191,7 +197,7 @@ def disc_file(disc, want):
         if name >> 24:
             folders.append((b, path))
         elif path.lower() == want:
-            return a, b
+            return a * unit, b
     sys.exit(f"no {want} on this disc")
 
 
@@ -231,18 +237,35 @@ def refpack(d):
     return bytes(out)
 
 
-def find_pictures(disc):
-    """{number: record} from the GameCube's streamed courses: 32 KB blocks, each packed by itself, up to a CEND."""
-    base, _ = disc_file(disc, "/data/worlds/bam.big")
-    head, p, at = disc.read(base, 0x4000), 16, None
+def member(disc, base, want):
+    """-> (offset, size) of a file in the .big at base"""
+    head, p = disc.read(base, 0x4000), 16
     for _ in range(struct.unpack(">I", head[8:12])[0]):
         a, n = struct.unpack(">II", head[p:p + 8])
         e = head.index(0, p + 8)
-        if head[p + 8:e].lower().endswith(b"/bam.gsb"):
-            at, size = base + a, n
+        if head[p + 8:e].lower().endswith(want):
+            return base + a, n
         p = e + 1
-    if at is None:
-        sys.exit("no BAM.gsb in BAM.big on this disc")
+    sys.exit(f"no {want.decode()} on this disc")
+
+
+def pictures_in(s):
+    """(number, record) of each picture in an unpacked group"""
+    p = 0
+    while p + 8 <= len(s):
+        n, i = struct.unpack(">II", s[p:p + 8])
+        kind, n = n >> 24, n & 0x3FFFFF
+        if kind == 0 and n == 0 or p + 8 + n > len(s):
+            break
+        if kind == 9:
+            yield i & 0xFFFF, s[p + 8:p + 8 + n]
+        p += 8 + n
+
+
+def find_pictures(disc):
+    """{number: record} from the GameCube's streamed courses: 32 KB blocks, each packed by itself, up to a CEND."""
+    base, _ = disc_file(disc, "/data/worlds/bam.big")
+    at, size = member(disc, base, b"/bam.gsb")
     groups, first = [], 0
     for i in range(size // 0x8000):
         kind = disc.read(at + i * 0x8000, 4)
@@ -257,15 +280,9 @@ def find_pictures(disc):
         for i in range(first, last + 1):
             c = disc.read(at + i * 0x8000, 0x8000)
             s += c[12:] if c[8] & 8 else refpack(c[12:])
-        p = 0
-        while p + 8 <= len(s):
-            n, i = struct.unpack(">II", s[p:p + 8])
-            kind, n, i = n >> 24, n & 0x3FFFFF, i & 0xFFFF
-            if kind == 0 and n == 0 or p + 8 + n > len(s):
-                break
-            if kind == 9 and i in PICTURES and i not in found:
-                found[i] = s[p + 8:p + 8 + n]
-            p += 8 + n
+        for i, b in pictures_in(s):
+            if i in PICTURES:
+                found.setdefault(i, b)
         if len(found) == len(PICTURES):
             return found
     sys.exit(f"pictures not found on this disc: {sorted(set(PICTURES) - set(found))}")
@@ -282,11 +299,11 @@ def rgb5a3(c):
     return np.stack(a + [np.where(c >> 15, 255, (c >> 12 & 7) * 255 / 7)], -1)
 
 
-def decode(b, number):
+def decode(b, size):
     """A GameCube picture -> RGBA"""
     w, h = struct.unpack_from(">II", b, 24)
-    if (w, h) != PICTURES[number][0] or b[0] not in (0x19, 0x1E):
-        sys.exit(f"picture {number} on this disc is another one: type {b[0]:02x}, {w}x{h}")
+    if (w, h) != size or b[0] not in (0x19, 0x1E):
+        sys.exit(f"a picture on this disc is another one: type {b[0]:02x}, {w}x{h} instead of {size[0]}x{size[1]}")
     if b[0] == 0x19:                                            # 256 colours, in tiles of 8x4
         i = np.frombuffer(b, np.uint8, w * h, 32).reshape(h // 4, w // 8, 4, 8).transpose(0, 2, 1, 3).reshape(h, w)
         at = struct.unpack_from(">I", b, 4)[0] + 32
@@ -339,6 +356,12 @@ def read_png(path):
     return np.frombuffer(b"".join(rows), np.uint8).reshape(h, w, c)
 
 
+def model_folder():
+    """Real-ESRGAN: your own, or the one tools/upscale_setup.py fetched. "" without either."""
+    fetched = os.path.join(ROOT, "work", "upscale-tools", "realesrgan")
+    return os.environ.get("REALESRGAN") or (fetched if os.path.isdir(fetched) else "")
+
+
 def upscale(pictures, tool, work):
     import upscale_pack as U
     exe = shutil.which(os.path.join(tool, "realesrgan-ncnn-vulkan"))
@@ -371,6 +394,12 @@ WEIGHTS = np.array([0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64]
 
 
 def bc7(a):
+    """RGBA -> BC7 blocks, some rows of them at a time"""
+    with cf.ThreadPoolExecutor() as ex:
+        return b"".join(ex.map(lambda y: blocks(a[y:y + 16]), range(0, a.shape[0], 16)))
+
+
+def blocks(a):
     """RGBA -> BC7 blocks, all of mode 6: one line of 16 colours through each 4x4 block. The game takes only BC7."""
     h, w = a.shape[:2]
     a = np.pad(a, ((0, -h % 4), (0, -w % 4), (0, 0)), "edge").astype(np.float64)
@@ -460,7 +489,7 @@ def main():
     disc = open_disc(o.disc)
     print("1/3 the pictures, from the GameCube disc", flush=True)
     records = find_pictures(disc)
-    pictures = {n: decode(records[n], n) for n in sorted(records)}
+    pictures = {n: decode(records[n], PICTURES[n][0]) for n in sorted(records)}
     other = [n for n, b in records.items() if hashlib.sha256(b).hexdigest()[:16] != SEEN.get(n)]
     if other:
         print(f"  not the pictures this script was tested with: {sorted(other)}. Look at them in the game.")
@@ -468,7 +497,7 @@ def main():
         shutil.rmtree(d, ignore_errors=True)
     os.makedirs(new + "/textures")
     try:
-        tool = os.environ.get("REALESRGAN", "")
+        tool = model_folder()
         print("2/3 " + ("4x with Real-ESRGAN" if tool else "as they are on the disc (set REALESRGAN for 4x)"), flush=True)
         if tool:
             pictures = upscale(pictures, tool, new + "/work")

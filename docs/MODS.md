@@ -96,7 +96,8 @@ model, menus and drawings through the anime model. Everything becomes 4x, except
 - the skies, 8x: a side is only 256 pixels wide. The eight side pictures are joined to one panorama first, so their edges
   stay continuous. They go through the model once, are enlarged from 4x to 8x plainly (a second pass looks painted), get the
   original's colours back and a little grain. Courses and the menus' paper stay 4x and are mixed half and half with a
-  plain enlargement, because the model draws hard cracks in the snow.
+  plain enlargement, because the model draws hard cracks in the snow. Signs, buildings and wood get three quarters of the
+  model: it makes those crisper (`tools/upscale_bolder.txt` lists them).
 - light maps (many small smooth patches in one picture), pictures of 8 pixels or less, and results that do not look like the
   original when shrunk back (film grain, dust), and three pictures the model draws faults into: the game keeps its own.
 
@@ -116,8 +117,8 @@ python tools\nintendo_village.py "C:\discs\SSX On Tour.rvz" mods
 - The disc is an `.iso` (or `.gcm`) or Dolphin's `.rvz`; Dolphin converts other formats (right-click the game, Convert
   File). The script needs numpy (`python -m pip install numpy`), and for an `.rvz` also Python 3.14 or the package
   `zstandard`. It also reads your extracted Xbox game (`--game`, default `game/data`), which it leaves as it is.
-- Without anything else the pictures stay as they are on the disc. With `REALESRGAN` set to the folder of Real-ESRGAN
-  ncnn-vulkan (see above) they become 4x larger.
+- The pictures become 4x larger with Real-ESRGAN: the one that the Windows build fetched for the upscaled textures, or the
+  folder in `REALESRGAN` (see above). Without it they stay as they are on the disc.
 - Turn on **Nintendo Village** in the launcher's list, below `upscaled` if you have that. It has a `data/` folder, so
   it changes after a restart.
 - Seven of the pictures it replaces also hang on other courses, and a texture mod knows a picture only by its pixels. The
@@ -126,6 +127,28 @@ python tools\nintendo_village.py "C:\discs\SSX On Tour.rvz" mods
 - **Verified** (2026-12-30): the American disc (`.rvz`) and a European one (`.iso` and `.rvz`) give the same pictures, and
   the signs show in the first 35 seconds of a free ride. `tests/nintendo_village_test.py` checks the readers and the BC7
   encoder on made-up data.
+
+The mod holds pictures from your disc: keep it to yourself.
+
+## SSX Blur sunset sky
+
+`tools/blur_sky.py WII_DISC MODS_DIR` puts the sunset mountains of SSX Blur (Wii) behind Roadkill, B & E and Last Call, in
+place of their day sky. It takes them from your own disc of SSX Blur:
+
+```powershell
+python tools\blur_sky.py "C:\discs\SSX Blur.rvz" mods
+```
+
+- The disc has to be Dolphin's `.rvz`. An `.iso` of a Wii disc is encrypted: convert it in Dolphin first (right-click the
+  game, Convert File, RVZ). The script needs numpy, and Python 3.14 or the package `zstandard`.
+- With Real-ESRGAN (as for Nintendo Village) the sky is made like the other upscaled skies, 8x. Without it, it is enlarged
+  plainly, which is softer.
+- It is a texture mod of 28 MB: turn on **SSX Blur sunset sky** in the launcher, below `upscaled`, or in the F1 menu while you
+  play.
+- Blur hangs its pictures lower than On Tour does, on a dome of another height. The script fits them, so the mountains keep
+  their shape. Above them the sky is the colour of Blur's top picture at that height.
+- **Verified** (2027-01-02): the European disc gives the same sky as the mod that was checked in Roadkill and Last Call. No
+  other edition was tried. `tests/blur_sky_test.py` checks the reader and the fitting on made-up data.
 
 The mod holds pictures from your disc: keep it to yourself.
 
