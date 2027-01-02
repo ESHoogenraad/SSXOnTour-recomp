@@ -105,7 +105,7 @@ def tree_of(root):
     for dp, _, fs in os.walk(root):
         for n in fs:
             p = os.path.join(dp, n)
-            out[os.path.relpath(p, root)] = open(p, 'rb').read()
+            out[os.path.relpath(p, root).replace(os.sep, '/')] = open(p, 'rb').read()
     return out
 
 

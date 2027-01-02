@@ -142,7 +142,7 @@ static int read_xbe(const char *path, unsigned *title_id, unsigned *entry, char 
     unsigned char hdr[0x180], cert[0xA0];
     unsigned base, cert_va;
     FILE *f = fopen(path, "rb");
-    int i;
+    int i, k = 0;
     if (!f)
         return 0;
     if (fread(hdr, 1, sizeof hdr, f) != sizeof hdr || memcmp(hdr, "XBEH", 4)) {
@@ -163,9 +163,10 @@ static int read_xbe(const char *path, unsigned *title_id, unsigned *entry, char 
         unsigned short c = (unsigned short)(cert[0xC + i * 2] | cert[0xD + i * 2] << 8);
         if (!c)
             break;
-        name[i] = c < 128 ? (char)c : '?';
+        if (c < 128)                    /* the (TM) sign is left out */
+            name[k++] = (char)c;
     }
-    name[i] = 0;
+    name[k] = 0;
     return 1;
 }
 
@@ -203,7 +204,9 @@ static int check_game(const char *dir, char *msg, size_t n)
                  "). docs/BRINGUP.md says what a port to it involves.");
         return 0;
     }
-    snprintf(msg, n, "Found %s (" SSX3_BUILD_NAME "). Ready to play.", name);
+    snprintf(xbe, sizeof xbe, "%s\\%s", s_dir, GAME_EXE);
+    snprintf(msg, n, file_exists(xbe) ? "Found %s (" SSX3_BUILD_NAME "). Ready to play."
+             : "Found %s (" SSX3_BUILD_NAME "), but " GAME_EXE " is not next to the launcher.", name);
     return 1;
 }
 
@@ -543,7 +546,8 @@ static void play(void)
     snprintf(exe, sizeof exe, "%s\\%s", s_dir, GAME_EXE);
     if (!file_exists(exe)) {
         MessageBoxA(s_wnd, GAME_EXE " was not found next to the launcher.\n"
-                    "Keep launcher.exe in the same folder as " GAME_EXE ".",
+                    "This is only the launcher: you build the game yourself from your own copy (docs/WINDOWS.md).\n"
+                    "Then put launcher.exe in the build folder, next to " GAME_EXE ".",
                     "SSX On Tour", MB_ICONERROR);
         return;
     }
