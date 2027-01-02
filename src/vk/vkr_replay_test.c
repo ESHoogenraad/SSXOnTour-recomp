@@ -136,7 +136,7 @@ static void share_target(VkrContext *c)
         st.u.stage_program = 1;
         st.u.tex_scale[0][0] = st.u.tex_scale[0][1] = 1.0f;
         st.addr_u[0] = st.addr_v[0] = 3;
-        CHECK((st.tex[0] = vkr_offscreen_tex(c, KEY)) != NULL);
+        CHECK((st.tex[0] = vkr_offscreen_tex(c, KEY, 32, 32, 0x06)) != NULL);
         id[half] = vkr_tex_id(st.tex[0]);
         memset(v, 0, sizeof v);
         for (i = 0; i < 4; i++) {
@@ -219,7 +219,7 @@ static void sample_screen(VkrContext *c)
     CHECK(vkr_screen_tex(c, 1) == first);                   /* nothing drawn since: the same one */
     vkr_offscreen_done(c);
     CHECK(draw_flat(c, hud));
-    CHECK(picture(c, vkr_offscreen_tex(c, KEY), 160.0f, 640.0f, 160.0f));
+    CHECK(picture(c, vkr_offscreen_tex(c, KEY, 128, 128, 0x06), 160.0f, 640.0f, 160.0f));
     CHECK((second = vkr_screen_tex(c, 1)) != NULL && second != first);
     CHECK(picture(c, second, 320.0f, 640.0f, 160.0f));      /* and one with the HUD */
     CHECK(shot(c, &b));
