@@ -438,5 +438,60 @@
   "start": "0x0018BF30",
   "observed": true,
   "note": "Indirect-call target observed at runtime; decodes as a function body."
+ },
+ {
+  "start": "0x0028B108",
+  "observed": true,
+  "note": "Indirect-call target observed at runtime; decodes as a function body."
+ },
+ {
+  "start": "0x0028AB9D",
+  "observed": false,
+  "note": "Handler of a special case in a C maths function's jump table (exp); reached only through that table. Static, not seen at runtime."
+ },
+ {
+  "start": "0x0028B116",
+  "observed": false,
+  "note": "Handler of a special case in a C maths function's jump table (exp, sinh, cosh, tanh); reached only through that table. Static, not seen at runtime."
+ },
+ {
+  "start": "0x0028ACCD",
+  "observed": false,
+  "note": "Handler of a special case in a C maths function's jump table (exp); reached only through that table. Static, not seen at runtime."
+ },
+ {
+  "start": "0x0028B100",
+  "observed": false,
+  "note": "Handler of a special case in a C maths function's jump table (sinh, tanh); reached only through that table. Static, not seen at runtime."
+ },
+ {
+  "start": "0x002A3B20",
+  "observed": false,
+  "note": "Handler of a special case in a C maths function's jump table (sinh); reached only through that table. Static, not seen at runtime."
+ },
+ {
+  "start": "0x002A3B94",
+  "observed": false,
+  "note": "Handler of a special case in a C maths function's jump table (sinh); reached only through that table. Static, not seen at runtime."
+ },
+ {
+  "start": "0x002A3B72",
+  "observed": false,
+  "note": "Handler of a special case in a C maths function's jump table (cosh); reached only through that table. Static, not seen at runtime."
+ },
+ {
+  "start": "0x002A3BA1",
+  "observed": false,
+  "note": "Handler of a special case in a C maths function's jump table (cosh); reached only through that table. Static, not seen at runtime."
+ },
+ {
+  "start": "0x002A3B39",
+  "observed": false,
+  "note": "Handler of a special case in a C maths function's jump table (tanh); reached only through that table. Static, not seen at runtime."
+ },
+ {
+  "start": "0x002A3BC1",
+  "observed": false,
+  "note": "Handler of a special case in a C maths function's jump table (tanh); reached only through that table. Static, not seen at runtime."
  }
 ]
