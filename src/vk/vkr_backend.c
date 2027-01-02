@@ -659,7 +659,7 @@ static void bind_textures(VkrDrawState *st)
             continue;
         /* A render target drawn on the GPU (shadow maps): its image, not
          * guest memory (which nothing writes any more). */
-        tex = !ti.cube ? vkr_offscreen_tex(s_vk, ti.offset) : NULL;
+        tex = !ti.cube ? vkr_offscreen_tex(s_vk, ti.offset, ti.width, ti.height, ti.format) : NULL;
         screen = !tex && (tex = screen_tex(&ti)) != NULL;
         st->copies_screen |= screen && !s_offscreen_now;
         if (!tex)

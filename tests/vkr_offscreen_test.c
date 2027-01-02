@@ -10,6 +10,8 @@
 static int fails;
 #define CHECK(c, n) do { if (!(c)) { printf("FAIL %s:%d target %d: %s\n", __FILE__, __LINE__, n, #c); fails++; } } while (0)
 
+enum { A4R4G4B4 = 0x04, A8R8G8B8 = 0x06, X8R8G8B8 = 0x07 };    /* NV097 colour formats */
+
 static int draw_into(VkrContext *c, uint32_t key, uint32_t size)
 {
     static const float grey[4] = {0.5f, 0.5f, 0.5f, 1.0f};
@@ -17,7 +19,7 @@ static int draw_into(VkrContext *c, uint32_t key, uint32_t size)
         return 0;
     vkr_clear(c, grey, 1, 1.0f);
     vkr_offscreen_done(c);
-    return vkr_offscreen_tex(c, key) != NULL;
+    return vkr_offscreen_tex(c, key, size, size, A8R8G8B8) != NULL;
 }
 
 /* A square of 40 x 40 in one colour (tex NULL), or a picture over w x h. */
@@ -65,7 +67,7 @@ static void sample_screen(VkrContext *c)
         CHECK(vkr_screen_tex(c, 1) == first, i);                    /* nothing drawn since: the same one */
         vkr_offscreen_done(c);
         CHECK(quad(c, NULL, 400, 40, 40, 40, 0, 0, 1), i);          /* the HUD */
-        CHECK(quad(c, vkr_offscreen_tex(c, 0x82200000), 0, 160, 640, 160, 1, 1, 1), i);
+        CHECK(quad(c, vkr_offscreen_tex(c, 0x82200000, 128, 128, A8R8G8B8), 0, 160, 640, 160, 1, 1, 1), i);
         CHECK((second = vkr_screen_tex(c, 1)) != NULL && second != first, i);
         CHECK(second && quad(c, second, 0, 320, 640, 160, 1, 1, 1), i);     /* and one with the HUD */
         CHECK(vkr_read_back(c, px), i);
@@ -132,6 +134,21 @@ static void colour_correction(VkrContext *c)
 #undef NEAR
 }
 
+/* After a race its shadow maps' memory holds other textures: a menu font at
+ * the address of one was drawn as the old shadow map, so its text was gone. */
+static void reused_address(VkrContext *c)
+{
+    enum { MAP = 0x823AEF00 };
+    CHECK(draw_into(c, MAP, 128), 0);
+    CHECK(vkr_offscreen_tex(c, MAP, 128, 128, X8R8G8B8) != NULL, 0);
+    CHECK(vkr_offscreen_tex(c, MAP, 256, 256, A4R4G4B4) == NULL, 0);    /* the font */
+    CHECK(vkr_offscreen_tex(c, MAP, 256, 128, A8R8G8B8) == NULL, 0);
+    CHECK(vkr_offscreen_tex(c, MAP, 128, 256, A8R8G8B8) == NULL, 0);
+    CHECK(vkr_offscreen_tex(c, MAP, 128, 128, A4R4G4B4) == NULL, 0);
+    CHECK(draw_into(c, MAP, 256), 0);                   /* a target of another size there */
+    CHECK(vkr_offscreen_tex(c, MAP, 256, 256, A8R8G8B8) != vkr_offscreen_tex(c, MAP, 128, 128, A8R8G8B8), 0);
+}
+
 int main(void)
 {
     enum { KEPT = 0x82000000, SHOWN = 0x82100000 };
@@ -144,14 +161,15 @@ int main(void)
     CHECK(draw_into(c, SHOWN, 256), -1);
     for (i = 0; i < 40; i++) {
         CHECK(draw_into(c, KEPT, 128), i);                          /* drawn every frame */
-        CHECK(vkr_offscreen_tex(c, SHOWN) != NULL, i);              /* drawn once, shown every frame */
+        CHECK(vkr_offscreen_tex(c, SHOWN, 256, 256, A8R8G8B8) != NULL, i);              /* drawn once, shown every frame */
         CHECK(draw_into(c, 0x83000000u + (uint32_t)i * 0x40000u, i & 1 ? 256 : 128), i);
-        CHECK(vkr_offscreen_tex(c, KEPT) != NULL, i);
+        CHECK(vkr_offscreen_tex(c, KEPT, 128, 128, A8R8G8B8) != NULL, i);
         slot = vkr_flip_submit(c);
         CHECK(slot >= 0 && vkr_frame_pixels(c, slot), i);
         if (slot >= 0)
             vkr_frame_release(c, slot);
     }
+    reused_address(c);
     sample_screen(c);
     colour_correction(c);
     vkr_destroy(c);
