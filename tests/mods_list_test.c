@@ -76,6 +76,40 @@ int main(void)
     CHECK(!strcmp(m[2].name, ".beta") && m[2].on);
     CHECK(!strcmp(m[3].name, "b") && !m[3].on);
 
+    /* one mod on and off in the file: on, as in the game, and Play keeps it on */
+    put("load-order.txt", "#off c\n#off a\nc\n");
+    dir("#x"); dir(" y"); dir("two words");
+    n = mods_list_scan(root, m, MODS_LIST_MAX);
+    CHECK(n == 5);                                     /* not "#x" and " y": the file can't hold those */
+    CHECK(!strcmp(m[0].name, "a") && !m[0].on);
+    CHECK(!strcmp(m[1].name, "c") && m[1].on);
+    CHECK(!strcmp(m[4].name, "two words"));
+    m[4].on = 1;
+    CHECK(mods_list_save(root, m, n) == 1);
+    slurp("load-order.txt", text, sizeof text);
+    CHECK(strstr(text, "\nc\n") != NULL && strstr(text, "#off c") == NULL);
+    n = mods_list_scan(root, m, MODS_LIST_MAX);
+    CHECK(n == 5 && m[1].on && m[4].on && !strcmp(m[4].name, "two words"));
+
+    /* those that are off leave room for the ones that are on */
+    {
+        static char big[4096];
+        int i, on = 0;
+        for (i = 0; i < 80; i++) {
+            char name[16];
+            snprintf(name, sizeof name, "off%02d", i);
+            dir(name);
+            snprintf(big + strlen(big), sizeof big - strlen(big), "#off %s\n", name);
+        }
+        strcat(big, "a\nb\n");
+        put("load-order.txt", big);
+        n = mods_list_scan(root, m, MODS_LIST_MAX);
+        for (i = 0; i < n; i++)
+            on += m[i].on;
+        CHECK(n == MODS_LIST_MAX && on == 2);
+        CHECK(!strcmp(m[n - 2].name, "a") && !strcmp(m[n - 1].name, "b"));
+    }
+
     snprintf(missing, sizeof missing, "%s/nope", root);
     CHECK(mods_list_scan(missing, m, MODS_LIST_MAX) == 0);
     CHECK(mods_list_save(missing, m, n) == 0);

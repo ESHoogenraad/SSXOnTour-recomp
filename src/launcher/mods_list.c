@@ -33,10 +33,15 @@ static int is_dir(const char *p)
 }
 
 /* The game's rule (kernel_mods.c): one folder, no separators, no "..". A
- * stricter rule here would drop a mod the game applies when Play saves. */
+ * stricter rule here would drop a mod the game applies when Play saves. But a
+ * name that the file can't hold is none: '#' begins a comment, blanks at the
+ * ends are cut. */
 static int name_ok(const char *s)
 {
-    return *s && !strchr(s, '/') && !strchr(s, '\\') && !strstr(s, "..");
+    size_t n = strlen(s);
+    if (!n || *s == '#' || strchr(" \t", *s) || strchr(" \t", s[n - 1]) || strpbrk(s, "\r\n"))
+        return 0;
+    return !strchr(s, '/') && !strchr(s, '\\') && !strstr(s, "..");
 }
 
 static int add(const char *dir, const char *name, int on, ModEntry *mods, int n, int max)
@@ -71,11 +76,14 @@ static int by_name(const void *a, const void *b)
     return strcasecmp(((const ModEntry *)a)->name, ((const ModEntry *)b)->name);
 }
 
-int mods_list_scan(const char *dir, ModEntry *mods, int max)
+/* The lines of load-order.txt; only_on: without those that are off. A mod
+ * with both kinds of line is on, as in the game, and the ones that are off
+ * (rest: how many are still to come that are on) never take the last places. */
+static int read_order(const char *dir, ModEntry *mods, int max, int only_on, const ModEntry *on, int non)
 {
     char path[1200], line[256];
     FILE *f;
-    int n = 0, unlisted;
+    int n = 0, rest = non, i, was;
     snprintf(path, sizeof path, "%s/load-order.txt", dir);
     if ((f = fopen(path, "r"))) {
         while (fgets(line, sizeof line, f)) {
@@ -85,18 +93,38 @@ int mods_list_scan(const char *dir, ModEntry *mods, int max)
             e = s + strlen(s);
             while (e > s && (e[-1] == '\n' || e[-1] == '\r' || e[-1] == ' ' || e[-1] == '\t'))
                 *--e = 0;
-            if (!strncmp(s, OFF, sizeof OFF - 1))
-                n = add(dir, s + sizeof OFF - 1, 0, mods, n, max);
-            else if (*s != '#')
+            if (!strncmp(s, OFF, sizeof OFF - 1)) {
+                s += sizeof OFF - 1;
+                for (i = 0; i < non && !SAME_NAME(on[i].name, s); i++)
+                    ;
+                if (!only_on && i == non)
+                    n = add(dir, s, 0, mods, n, max - rest);
+            } else if (*s != '#') {
+                was = n;
                 n = add(dir, s, 1, mods, n, max);
+                rest -= n > was;
+            }
         }
         fclose(f);
     }
+    return n;
+}
+
+int mods_list_scan(const char *dir, ModEntry *mods, int max)
+{
+    ModEntry *on = (ModEntry *)malloc((size_t)max * sizeof *on);
+    int n, unlisted;
+    if (!on)
+        return 0;
+    n = read_order(dir, on, max, 1, NULL, 0);
+    n = read_order(dir, mods, max, 0, on, n);
+    free(on);
     unlisted = n;
 #ifdef _WIN32
     {
         WIN32_FIND_DATAA fd;
         HANDLE h;
+        char path[1200];
         snprintf(path, sizeof path, "%s/*", dir);
         if ((h = FindFirstFileA(path, &fd)) != INVALID_HANDLE_VALUE) {
             do
