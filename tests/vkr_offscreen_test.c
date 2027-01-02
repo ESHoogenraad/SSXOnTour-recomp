@@ -20,6 +20,8 @@ static int draw_into(VkrContext *c, uint32_t key, uint32_t size)
     return vkr_offscreen_tex(c, key) != NULL;
 }
 
+static float s_soft = -1;    /* 0 or more: through a combiner, as the game draws a rider's shadow; softened over this part of the map */
+
 /* A square of 40 x 40 in one colour (tex NULL), or a picture over w x h. */
 static int quad(VkrContext *c, VkrTex *tex, float x, float y, float w, float h, float r, float g, float b)
 {
@@ -34,6 +36,11 @@ static int quad(VkrContext *c, VkrTex *tex, float x, float y, float w, float h, 
         st.tex[0] = tex;
         st.u.stage_program = 1;
         st.u.tex_scale[0][0] = st.u.tex_scale[0][1] = 1.0f;
+        if (s_soft >= 0.0f) {
+            st.u.rc_seen = 1; st.u.control = 1;
+            st.u.color_icw[0] = 0x08010000; st.u.factor0[0] = 0xFFFFFFFF; st.u.color_ocw[0] = 0xC00;
+            st.u.tex_scale[0][2] = s_soft > 0.0f ? 2.0f : 0.0f; st.u.tex_scale[0][3] = s_soft;
+        }
         st.addr_u[0] = st.addr_v[0] = 3;
     }
     for (i = 0; i < 4; i++) {
@@ -132,6 +139,31 @@ static void colour_correction(VkrContext *c)
 #undef NEAR
 }
 
+/* A rider's shadow with soft edges: the edge spreads to both sides, the middle and the far side stay. */
+static void soft_shadow(VkrContext *c)
+{
+    static const float black[4] = {0, 0, 0, 1};
+    static uint8_t px[640 * 480 * 4];
+    int i;
+#define RED(x) (px[(200 * 640 + (x)) * 4 + 2])
+    for (i = 0; i < 2; i++) {                                       /* hard, soft */
+        vkr_set_scissor(c, 0, 0, 640, 480);
+        vkr_clear(c, black, 1, 1.0f);
+        CHECK(vkr_offscreen_use(c, 0x82300000, 128, 128, 4.0f, 16777215.0f), i);
+        vkr_clear(c, black, 1, 1.0f);
+        CHECK(quad(c, NULL, 0, 0, 64, 128, 1, 0, 0), i);
+        vkr_offscreen_done(c);
+        s_soft = i ? 2.0f / 128.0f : 0.0f;
+        CHECK(quad(c, vkr_offscreen_tex(c, 0x82300000), 0, 0, 384, 384, 1, 1, 1), i);    /* the edge is at 192 */
+        s_soft = -1;
+        CHECK(vkr_read_back(c, px), i);
+        CHECK(RED(100) > 250 && RED(184) > 250 && RED(200) < 5 && RED(300) < 5, i);
+        CHECK(i ? RED(189) < 240 && RED(189) > 140 && RED(195) > 15 && RED(195) < 115
+                : RED(189) > 250 && RED(195) < 5, i);
+    }
+#undef RED
+}
+
 int main(void)
 {
     enum { KEPT = 0x82000000, SHOWN = 0x82100000 };
@@ -155,6 +187,7 @@ int main(void)
     }
     sample_screen(c);
     colour_correction(c);
+    soft_shadow(c);
     vkr_destroy(c);
     if (!fails)
         printf("vkr_offscreen: all checks passed\n");

@@ -208,7 +208,7 @@ vec4 stage_fetch(int st, vec4 c, vec4 src, out bool kill)
     kill = false;
     if (mode == 0u)
         return vec4(0.0, 0.0, 0.0, 1.0);
-    if (mode == 3u && rc.tex_scale[st].z > 0.5) {
+    if (mode == 3u && rc.tex_scale[st].z > 0.5 && rc.tex_scale[st].z < 1.5) {
         /* Cube map, its six faces stacked in one texture (+X -X +Y -Y +Z
          * -Z): pick the face by the major axis (nv2a_pb_exec.c, GL rules),
          * and keep v half a texel inside it so filtering stays on the face. */
@@ -229,6 +229,21 @@ vec4 stage_fetch(int st, vec4 c, vec4 src, out bool kill)
     }
     if (mode == 1u || mode == 2u || mode == 3u) {
         vec2 uv = (c.xy / q) * rc.tex_scale[st].xy;
+        float soft = rc.tex_scale[st].z > 1.5 ? rc.tex_scale[st].w : 0.0;
+        if (soft > 0.0 && all(greaterThan(uv, vec2(-soft))) && all(lessThan(uv, vec2(1.0 + soft)))) {
+            /* A rider's shadow map with soft edges (vkr_backend.c): the
+             * average around the pixel, weighted towards it, up to `soft`
+             * away. Outside the map there is nothing to soften. */
+            vec4 sum = vec4(0.0);
+            float all_w = 0.0;
+            for (int y = -3; y <= 3; y++)
+                for (int x = -3; x <= 3; x++) {
+                    float w = exp(-float(x * x + y * y) / 6.0);
+                    sum += w * textureLod(tex[st], uv + vec2(x, y) * (soft / 3.0), 0.0);
+                    all_w += w;
+                }
+            return sum / all_w;
+        }
         vec4 r = texture(tex[st], uv);
         if (rc.tex_scale[st].z < -0.5)          /* HD replacement, PS2 alpha scale */
             r.a = min(r.a * 2.0, 1.0);

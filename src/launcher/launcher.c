@@ -36,7 +36,7 @@ enum {
     ID_PATH = 100, ID_BROWSE, ID_STATUS,
     ID_RES, ID_ASPECT, ID_MSAA, ID_ANISO, ID_FRAMERATE, ID_AUDIO, ID_HUDEDGES, ID_FULLSCREEN, ID_CRT,
     ID_INK, ID_FPS,
-    ID_DRAWDIST, ID_LOD, ID_DRAWDIST_PCT, ID_LOD_PCT,
+    ID_DRAWDIST, ID_LOD, ID_DRAWDIST_PCT, ID_LOD_PCT, ID_SOFTSHADOWS,
     ID_SKIPINTRO, ID_LOGLEVEL,
     ID_PAD0, ID_PAD1, ID_PAD2, ID_PAD3, ID_KEYS,
     ID_LOGS, ID_PLAY,
@@ -424,6 +424,7 @@ static void load_settings(void)
     }
     CheckDlgButton(s_wnd, ID_FULLSCREEN, ini_int("fullscreen", 0));
     CheckDlgButton(s_wnd, ID_CRT, ini_int("crt", 0));
+    CheckDlgButton(s_wnd, ID_SOFTSHADOWS, ini_int("soft_shadows", 1));
     CheckDlgButton(s_wnd, ID_INK, ini_int("ink", 0));
     CheckDlgButton(s_wnd, ID_FPS, ini_int("fps_counter", 0));
     CheckDlgButton(s_wnd, ID_HUDEDGES, ini_int("hud_edges", 1));
@@ -450,6 +451,7 @@ static void save_settings(void)
     }
     ini_set_int("fullscreen", IsDlgButtonChecked(s_wnd, ID_FULLSCREEN) == BST_CHECKED);
     ini_set_int("crt", IsDlgButtonChecked(s_wnd, ID_CRT) == BST_CHECKED);
+    ini_set_int("soft_shadows", IsDlgButtonChecked(s_wnd, ID_SOFTSHADOWS) == BST_CHECKED);
     ini_set_int("ink", IsDlgButtonChecked(s_wnd, ID_INK) == BST_CHECKED);
     ini_set_int("fps_counter", IsDlgButtonChecked(s_wnd, ID_FPS) == BST_CHECKED);
     ini_set_int("hud_edges", IsDlgButtonChecked(s_wnd, ID_HUDEDGES) == BST_CHECKED);
@@ -536,6 +538,7 @@ static void play(void)
     }
     SetEnvironmentVariableA("RECOMP_FULLSCREEN", IsDlgButtonChecked(s_wnd, ID_FULLSCREEN) ? "1" : NULL);
     SetEnvironmentVariableA("RECOMP_CRT", IsDlgButtonChecked(s_wnd, ID_CRT) ? "1" : NULL);
+    SetEnvironmentVariableA("RECOMP_SOFT_SHADOWS", IsDlgButtonChecked(s_wnd, ID_SOFTSHADOWS) ? "1" : NULL);
     SetEnvironmentVariableA("RECOMP_INK", IsDlgButtonChecked(s_wnd, ID_INK) ? "1" : NULL);
     {
         /* Set in the game's own menu, which saves to the same ini: 0..4 = 0..100 %. */
@@ -699,6 +702,8 @@ static void build(void)
     y += 24;
     add("BUTTON", "CRT TV shader (needs a resolution above 480p)", BS_AUTOCHECKBOX | WS_TABSTOP, ID_CRT, 20, y, 400, 22, s_font);
     y += 24;
+    add("BUTTON", "Soft player shadows", BS_AUTOCHECKBOX | WS_TABSTOP, ID_SOFTSHADOWS, 20, y, 400, 22, s_font);
+    y += 24;
     add("BUTTON", "Ink && Color (outlines and richer colours; 60 FPS only)", BS_AUTOCHECKBOX | WS_TABSTOP, ID_INK, 20, y, 400, 22, s_font);
     y += 24;
     add("BUTTON", "FPS counter (F3 toggles in game)", BS_AUTOCHECKBOX | WS_TABSTOP, ID_FPS, 20, y, 300, 22, s_font);
@@ -813,9 +818,9 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     ReleaseDC(NULL, dc);
     {
         /* The window does not scroll: on a small screen with a large scale (1080p at 150 %) it is
-         * drawn smaller instead, so that Play stays on the screen. About 880 units with the frame. */
+         * drawn smaller instead, so that Play stays on the screen. About 900 units with the frame. */
         RECT wa;
-        int most = SystemParametersInfoA(SPI_GETWORKAREA, 0, &wa, 0) ? MulDiv(wa.bottom - wa.top, 96, 880) : s_dpi;
+        int most = SystemParametersInfoA(SPI_GETWORKAREA, 0, &wa, 0) ? MulDiv(wa.bottom - wa.top, 96, 900) : s_dpi;
         if (s_dpi > most) s_dpi = most < 72 ? 72 : most;
     }
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);

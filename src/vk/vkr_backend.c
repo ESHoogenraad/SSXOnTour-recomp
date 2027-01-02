@@ -657,6 +657,25 @@ static float shadow_scale(void)
     return sc;
 }
 
+/* Soft edges for the riders' shadows (RECOMP_SOFT_SHADOWS=1, and
+ * live_set_soft_shadows while the game runs): the shader averages the shadow
+ * map over this many of its guest pixels to each side. The boost's glow and
+ * blur are 256x256 targets and stay as they are. */
+#define SHADOW_GUEST 128
+#define SHADOW_SOFT  2.0f
+static volatile int s_soft_shadows = -1;
+
+void live_set_soft_shadows(int on) { s_soft_shadows = on != 0; }
+
+static int soft_shadow(const Nv2aTexInfo *ti)
+{
+    if (s_soft_shadows < 0) {
+        const char *e = getenv("RECOMP_SOFT_SHADOWS");
+        s_soft_shadows = e && atoi(e);
+    }
+    return s_soft_shadows && ti->width <= SHADOW_GUEST && ti->height <= SHADOW_GUEST;
+}
+
 static uint32_t pow2_ceil(uint32_t v)
 {
     uint32_t p = 1;
@@ -847,7 +866,7 @@ static void bind_textures(VkrDrawState *st)
     for (k = 0; k < 4; k++) {
         Nv2aTexInfo ti;
         VkrTex *tex;
-        int screen;
+        int screen, soft;
         double t0 = s_stats ? now_ms() : 0;
         if (!((st->u.stage_program >> (k * 5)) & 0x1F))
             continue;
@@ -856,6 +875,7 @@ static void bind_textures(VkrDrawState *st)
         /* A render target drawn on the GPU (shadow maps): its image, not
          * guest memory (which nothing writes any more). */
         tex = !ti.cube ? vkr_offscreen_tex(s_vk, ti.offset) : NULL;
+        soft = tex && soft_shadow(&ti);
         screen = !tex && (tex = screen_tex(&ti)) != NULL;
         st->copies_screen |= screen && !s_offscreen_now;
         if (!tex)
@@ -911,10 +931,10 @@ static void bind_textures(VkrDrawState *st)
         st->linear[k] = ti.linear_filter;
         st->u.tex_scale[k][0] = ti.normalised ? 1.0f : 1.0f / (float)(screen ? s_w : ti.width);
         st->u.tex_scale[k][1] = ti.normalised ? 1.0f : 1.0f / (float)(screen ? s_h : ti.height);
-        /* z: 1 = cube map, -1 = alpha on the PS2 scale (an HD replacement) */
-        st->u.tex_scale[k][2] = ti.cube ? 1.0f
+        /* z: 1 = cube map, 2 = soft shadow, -1 = alpha on the PS2 scale (an HD replacement) */
+        st->u.tex_scale[k][2] = ti.cube ? 1.0f : soft ? 2.0f
                               : (vkr_tex_flags(tex) & VKR_TEX_ALPHA2) ? -1.0f : 0.0f;
-        st->u.tex_scale[k][3] = (float)ti.height;
+        st->u.tex_scale[k][3] = soft ? SHADOW_SOFT / (float)ti.width : (float)ti.height;
     }
 }
 

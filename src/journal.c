@@ -209,10 +209,10 @@ static void settings_lines(void)
     size_t n = 0;
     const char *hd = getenv("RECOMP_HDTEX");
 #define ADD(...) do { n += (size_t)snprintf(buf + n, n < sizeof buf ? sizeof buf - n : 0, __VA_ARGS__); } while (0)
-    ADD("resolution %s, aspect %s, MSAA %sx, anisotropic %sx, draw distance %sx, shadows %sx,",
+    ADD("resolution %s, aspect %s, MSAA %sx, anisotropic %sx, draw distance %s%%, shadows %sx%s,",
         res_words(res, sizeof res), aspect_words(),
-        env_or("RECOMP_MSAA", "4"), env_or("RECOMP_ANISO", "16"), env_or("RECOMP_DRAW_DIST", "1.5"),
-        env_or("RECOMP_SHADOW_RES", "4"));
+        env_or("RECOMP_MSAA", "4"), env_or("RECOMP_ANISO", "16"), env_or("RECOMP_DRAW_DIST", "100"),
+        env_or("RECOMP_SHADOW_RES", "4"), env_on("RECOMP_SOFT_SHADOWS", 0) ? " soft" : "");
     ADD(" audio %s channels, %s, HD textures %s, HUD at the edges %s, frame rate %s%s",
         env_or("RECOMP_AUDIO_CHANNELS", "2"), env_on("RECOMP_FULLSCREEN", 0) ? "fullscreen" : "windowed",
         hd && hd[0] == '0' && !hd[1] ? "off" : "on", env_on("RECOMP_HUD_EDGES", 1) ? "on" : "off",
