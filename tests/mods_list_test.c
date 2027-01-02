@@ -71,10 +71,10 @@ int main(void)
 
     n = mods_list_scan(root, m, MODS_LIST_MAX);
     CHECK(n == 4);
-    CHECK(!strcmp(m[0].name, "a") && m[0].on);
-    CHECK(!strcmp(m[1].name, ".beta") && m[1].on);
-    CHECK(!strcmp(m[2].name, "b") && !m[2].on);        /* off ones by name */
-    CHECK(!strcmp(m[3].name, "c") && !m[3].on);
+    CHECK(!strcmp(m[0].name, "c") && !m[0].on);        /* off, in its old place */
+    CHECK(!strcmp(m[1].name, "a") && m[1].on);
+    CHECK(!strcmp(m[2].name, ".beta") && m[2].on);
+    CHECK(!strcmp(m[3].name, "b") && !m[3].on);
 
     snprintf(missing, sizeof missing, "%s/nope", root);
     CHECK(mods_list_scan(missing, m, MODS_LIST_MAX) == 0);

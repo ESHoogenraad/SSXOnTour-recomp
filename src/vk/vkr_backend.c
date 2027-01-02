@@ -3449,7 +3449,7 @@ static void follow_window(void)
 /* ---- settings changed while running (live_settings.h) -------------------- */
 
 #define LIVE_QUIET_MS 50.0              /* no newer request for this long: apply */
-enum { LIVE_SETTINGS = 1, LIVE_ASPECT = 2, LIVE_HUD = 4 };
+enum { LIVE_SETTINGS = 1, LIVE_ASPECT = 2, LIVE_HUD = 4, LIVE_MODS = 8 };
 
 static pthread_mutex_t s_live_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct {
@@ -3459,6 +3459,8 @@ static struct {
     int result;                         /* of the last settings request: 1, or -1 */
     float aspect;                       /* 0 = 4:3 */
     int follow, hud;
+    char mods[64][128];
+    int nmods;
 } s_live;
 
 static void live_wait(int what)         /* s_live_lock held */
@@ -3502,6 +3504,15 @@ void live_set_hud_edges(int on)
     pthread_mutex_unlock(&s_live_lock);
 }
 
+void live_set_mods(const char (*names)[128], int n)
+{
+    pthread_mutex_lock(&s_live_lock);
+    s_live.nmods = n < 64 ? n : 64;
+    memcpy(s_live.mods, names, (size_t)s_live.nmods * sizeof s_live.mods[0]);
+    live_wait(LIVE_MODS);
+    pthread_mutex_unlock(&s_live_lock);
+}
+
 int live_msaa_ok(int samples) { return s_vk ? vkr_msaa_ok(s_vk, samples) : samples == 1; }
 float live_max_aniso(void) { return s_vk ? vkr_max_aniso(s_vk) : 1.0f; }
 
@@ -3511,7 +3522,8 @@ static void live_flip(void)
     VkrSettings want, now;
     float a;
     double t0;
-    int what, follow, hud, ok, cw, ch;
+    int what, follow, hud, ok, cw, ch, nmods = 0;
+    static char mods[64][128];
 
     pthread_mutex_lock(&s_live_lock);
     what = s_w && now_ms() - s_live.at >= LIVE_QUIET_MS ? s_live.waiting : 0;
@@ -3519,8 +3531,18 @@ static void live_flip(void)
     s_live.waiting &= ~(what & ~LIVE_SETTINGS);
     want = s_live.want; a = s_live.aspect; follow = s_live.follow; hud = s_live.hud;
     t0 = s_live.at;
+    if (what & LIVE_MODS) {
+        memcpy(mods, s_live.mods, sizeof mods);
+        nmods = s_live.nmods;
+    }
     pthread_mutex_unlock(&s_live_lock);
 
+    if (what & LIVE_MODS) {
+        double t = now_ms();
+        hdtex_set_mods(mods, nmods);
+        vkr_tex_drop_all(s_vk);
+        log_msg(LOG_INFO, "LIVE", "textures of %d mods, read in %.0f ms", nmods, now_ms() - t);
+    }
     if (what & LIVE_HUD) {
         s_hud_edges = hud;
         log_msg(LOG_INFO, "LIVE", "HUD at the edges %s", hud ? "on" : "off");

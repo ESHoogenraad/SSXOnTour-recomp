@@ -12993,7 +12993,7 @@ index 0000000..ddacfe5
 +#endif
 diff --git i/src/video/fb_menu_draw.h w/src/video/fb_menu_draw.h
 new file mode 100644
-index 0000000..19e6201
+index 0000000..6c6c8d7
 --- /dev/null
 +++ w/src/video/fb_menu_draw.h
 @@ -0,0 +1,181 @@
@@ -13130,7 +13130,7 @@ index 0000000..19e6201
 +        COLORREF c = sel ? RGB(255, 255, 255) : RGB(178, 186, 198);
 +        if (sel)
 +            menu_fill(dc, pad / 2, y0 + 1, w - pad / 2, y1 - 1, RGB(38, 60, 92));
-+        menu_text(dc, normal, r->label, pad, y0, (int)(260 * u), y1, DT_LEFT, c);
++        menu_text(dc, normal, r->label, pad, y0, r->slider < 0.0f ? w - pad - (int)(120 * u) : (int)(260 * u), y1, DT_LEFT, c);
 +        menu_text(dc, normal, r->value, w - pad - (int)(110 * u), y0, w - pad, y1, DT_RIGHT, over ? warn[over] : c);
 +        if (r->slider >= 0.0f) {
 +            int x0 = (int)(270 * u), x1 = w - pad - (int)(120 * u), ym = (y0 + y1) / 2, t = (int)(3 * u) + 1;

@@ -179,7 +179,7 @@ The `tools/play.sh` commands below are for Linux. On Windows, use the launcher.
 | Z / X / A / S | A / B / X / Y | Q / E | White / Black |
 | 1 / 3 | Left / right trigger | Arrow keys | D-pad |
 | Numpad 8 4 2 6 | Left stick | I J K L | Right stick |
-| F11 or Alt+Enter | Fullscreen | F1 (Windows) | Draw distance and LOD |
+| F11 or Alt+Enter | Fullscreen | F1 (Windows) | Settings menu |
 
 **Saves** go to `~/.local/share/xboxrecomp/UDATA/45410082/`, on Windows to
 `%LOCALAPPDATA%\xboxrecomp\UDATA\45410082\`.
@@ -214,8 +214,8 @@ include the newest log when you report a problem.
 
 ## Optional mods
 
-Mods are folders in `mods/`. Turn them on and set their order in the launcher's **Asset mods** list. The
-Windows launcher has no such list: write the folder names in `mods\load-order.txt`.
+Mods are folders in `mods/`. Turn them on and set their order in the launcher's **Asset mods** list. On Windows the
+F1 menu switches them too: textures at once while you play, other mods after a restart.
 [docs/MODS.md](docs/MODS.md) has the details, and how to make your own.
 
 The setup AppImage makes the first two from your game files, and turns the graphics menu on. If you built from the

@@ -3,8 +3,8 @@
 A mod is a folder in `mods/`, next to `hd-textures/` (the game's working directory; `RECOMP_MODS_DIR` points
 elsewhere). Turn mods on and order them in the launcher's **Asset mods** list, or by hand in
 `mods/load-order.txt`: one folder name per line, `#` starts a comment, and a **later line wins** when two mods
-change the same file. A mod that is not listed is off. The launcher rewrites this file when you press Play, so
-comments in it do not survive that. The Windows launcher has no Asset mods list: there, edit the file by hand.
+change the same file. A mod that is not listed is off; the launcher writes one you turn off as `#off name`, so
+that it keeps its place. The launcher rewrites this file, so other comments in it do not survive.
 
 ```text
 mods/
@@ -33,6 +33,10 @@ mods/
   shadow, the pillarbox frame and other surfaces redrawn every frame, **Observed** in the user's collect run).
   The enabled mods' packs come before the HD pack, in the same order as the files; `RECOMP_HDTEX=0` turns off only
   the HD pack.
+- **While playing** (Windows): the F1 menu lists the same mods, On or Off. A mod with only `textures/` changes at
+  once, in a race too: the maps are read again and every texture is made anew. A mod with a `data/` folder changes
+  after a restart, with its textures, since the game has already read its files. The order is the launcher's. Closing
+  the menu writes `load-order.txt`.
 - The session log says which mods are on (`[SETTINGS] asset mods: ...`); `xbox_kernel.log` names each file a mod
   replaced, once.
 

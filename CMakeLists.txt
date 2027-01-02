@@ -66,6 +66,7 @@ set(GAME_SOURCES
     src/journal.c
     src/mark.c
     src/f1_menu.c
+    src/launcher/mods_list.c
     src/perf.c
     src/hifps.c
     src/recomp_manual.c
@@ -221,7 +222,7 @@ endif()
 # Settings GUI that starts the game (src/launcher/launcher.c): game folder
 # picker with a check of default.xbe, display options, controllers.
 if(WIN32)
-    add_executable(ssx3_launcher WIN32 src/launcher/launcher.c)
+    add_executable(ssx3_launcher WIN32 src/launcher/launcher.c src/launcher/mods_list.c)
     set_target_properties(ssx3_launcher PROPERTIES OUTPUT_NAME launcher)
     target_link_libraries(ssx3_launcher PRIVATE comctl32 ole32 shell32 xbox_sdl_pads)
 else()
