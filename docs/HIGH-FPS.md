@@ -7,9 +7,9 @@ its next. The game's speed, timers and records are unchanged.
 
 Launcher: "Frame rate" (it also has the console's 30 in events). Without the launcher: `RECOMP_FPS=<n>`, with `n` from
 90 to 240, or `0` for as many images as the PC can draw, up to 240. Anything below 90 is 60, which is the default: then
-nothing is added. With vsync on, the monitor's own rate is the most that makes sense: a higher one shows no more images
-and still costs the game some of its frames. The launcher never asks for more than the fastest monitor shows, unless
-`RECOMP_VSYNC=0` is set.
+no images are added, though a few other things did change ("What changes at 60 too"). With vsync on, the monitor's own
+rate is the most that makes sense: a higher one shows no more images and still costs the game some of its frames. The
+launcher never asks for more than the fastest monitor shows, unless `RECOMP_VSYNC=0` is set.
 
 It needs the Vulkan renderer, a resolution above 480p in 4:3, and one graphics chip for both the game and its window; the
 log says so when it cannot work (`[HFPS]`).
