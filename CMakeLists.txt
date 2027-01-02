@@ -66,6 +66,7 @@ set(GAME_SOURCES
     src/journal.c
     src/mark.c
     src/perf.c
+    src/hifps.c
     src/recomp_manual.c
     src/ssxot_overrides.c
     src/game_hooks.c
@@ -184,13 +185,13 @@ if(EMSCRIPTEN)
     # The same renderer interface (src/vk/vkr.h, driven by vkr_backend.c) on
     # WebGPU: src/web/wgr.c records frames, web/gpu.js replays them on the
     # page thread. RECOMP_GPU=sw keeps the software rasteriser.
-    target_sources(${PROJECT_NAME} PRIVATE src/vk/vkr_backend.c src/vk/vkr_hud.c src/web/wgr.c)
+    target_sources(${PROJECT_NAME} PRIVATE src/vk/vkr_backend.c src/vk/vkr_hud.c src/vk/hf_pair.c src/vk/hf_time.c src/web/wgr.c)
     target_include_directories(${PROJECT_NAME} PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src/vk ${XBOXRECOMP_DIR}/src/kernel)
     target_compile_definitions(${PROJECT_NAME} PRIVATE SSX3_VULKAN=1)
 elseif(SSX3_VULKAN)
     add_subdirectory(src/vk ${CMAKE_BINARY_DIR}/vk)
-    target_sources(${PROJECT_NAME} PRIVATE src/vk/vkr_backend.c src/vk/vkr_hud.c src/vk/vkr_hdtex.c)
+    target_sources(${PROJECT_NAME} PRIVATE src/vk/vkr_backend.c src/vk/vkr_hud.c src/vk/vkr_hdtex.c src/vk/hf_pair.c src/vk/hf_time.c)
     target_include_directories(${PROJECT_NAME} PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src/vk ${XBOXRECOMP_DIR}/src/kernel)
     target_link_libraries(${PROJECT_NAME} PRIVATE vkr)
@@ -270,6 +271,14 @@ else()
     add_executable(hud_layout_test tests/hud_layout_test.c src/vk/vkr_hud.c)
     target_link_libraries(hud_layout_test PRIVATE m)
     add_test(NAME hud_layout_test COMMAND hud_layout_test)
+    # Draws are paired with the previous frame's by mesh and place (tests/hf_pair_test.c).
+    add_executable(hf_pair_test tests/hf_pair_test.c src/vk/hf_pair.c)
+    target_link_libraries(hf_pair_test PRIVATE m)
+    add_test(NAME hf_pair_test COMMAND hf_pair_test)
+    # The images' times, for a game drawing 60 or 30 frames a second (tests/hf_time_test.c).
+    add_executable(hf_time_test tests/hf_time_test.c src/vk/hf_time.c)
+    target_link_libraries(hf_time_test PRIVATE m)
+    add_test(NAME hf_time_test COMMAND hf_time_test)
     # Offscreen GPU targets make room for new ones (tests/vkr_offscreen_test.c; needs a GPU).
     if(SSX3_VULKAN)
         add_executable(vkr_offscreen_test tests/vkr_offscreen_test.c src/log.c)

@@ -196,6 +196,9 @@ A computer that cannot keep up draws fewer frames, less evenly. `RECOMP_FPS30=1`
 `RECOMP_FPS30=1 tools/play.sh`, in the folder the setup installed `RECOMP_FPS30=1 "./Play SSX On Tour.sh"`, or in Steam the
 launch options `RECOMP_FPS30=1 %command%`.
 
+On Windows, "Frame rate" in the launcher draws up to 240 images a second, by adding images between the game's own
+frames. Without the launcher: `RECOMP_FPS=144`. See [docs/HIGH-FPS.md](docs/HIGH-FPS.md).
+
 **Intro movies** are skipped. To watch them, untick "Skip the intro movies" in the launcher, or run
 `RECOMP_SKIP_INTRO=0 tools/play.sh`.
 

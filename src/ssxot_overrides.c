@@ -343,6 +343,9 @@ void sub_00226C8E(void)
  */
 extern void sub_000DE4F0_gen(void);
 extern void sub_000DDEF0_gen(void);
+extern void ssxot_HfStep(void);                 /* the count for frame rates above 60: hifps.c */
+extern void ssxot_HfPresent(void);
+extern void ssxot_HfPresentUndo(void);
 static unsigned loop_steps, loop_draws;
 
 static void loop_trace(void)
@@ -378,16 +381,22 @@ void sub_000DE4F0(void)
     app = MEM32(VA(0x003E29D0));
     if (!fps30 && app >= 0x10000u)
         ST8(app + 0x38, 0);
+    ssxot_HfStep();
     loop_steps++;
     loop_trace();
 }
 
-/* The race's draw: al = 0 when the renderer was not ready and nothing was drawn. */
+/* The race's draw: al = 0 when the renderer was not ready and nothing was drawn.
+ * The frame's step count goes ahead of it: the renderer takes it at the flip,
+ * on its own thread. */
 void sub_000DDEF0(void)
 {
+    ssxot_HfPresent();
     sub_000DDEF0_gen();
     if (g_eax & 0xFF)
         loop_draws++;
+    else
+        ssxot_HfPresentUndo();
 }
 
 /*

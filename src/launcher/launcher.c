@@ -34,7 +34,7 @@
 
 enum {
     ID_PATH = 100, ID_BROWSE, ID_STATUS,
-    ID_RES, ID_ASPECT, ID_MSAA, ID_ANISO, ID_AUDIO, ID_HUDEDGES, ID_FULLSCREEN, ID_CRT,
+    ID_RES, ID_ASPECT, ID_MSAA, ID_ANISO, ID_FRAMERATE, ID_AUDIO, ID_HUDEDGES, ID_FULLSCREEN, ID_CRT,
     ID_INK, ID_FPS,
     ID_SKIPINTRO, ID_LOGLEVEL,
     ID_PAD0, ID_PAD1, ID_PAD2, ID_PAD3, ID_KEYS,
@@ -73,6 +73,20 @@ static const struct { const char *label, *value; } k_loglevel[] = {
     {"Normal (what you did, and problems)", "info"},
     {"Detailed (for bug reports)", "debug"},
     {"Everything (large logs)", "trace"},
+};
+/* Frame rate (docs/HIGH-FPS.md): the game itself always runs at 60. 30 draws
+ * every second step of an event, as the Xbox does (RECOMP_FPS30). Above 60,
+ * images are rendered between its frames, one game frame of extra latency
+ * (RECOMP_FPS). */
+static const struct { const char *label, *value; } k_framerate[] = {
+    {"30 in events (as on the Xbox)", "30"},
+    {"60", NULL},                       /* the default */
+    {"Match the monitor", ""},          /* its refresh rate: monitor_hz() */
+    {"120", "120"},
+    {"144", "144"},
+    {"165", "165"},
+    {"240 (needs a fast PC)", "240"},
+    {"As many as the PC can (up to 240)", "0"},
 };
 static const struct { const char *label, *value; } k_msaa[] = {
     {"Off", "0"},
@@ -257,6 +271,44 @@ static void ini_set_int(const char *key, int v)
     WritePrivateProfileStringA("launcher", key, b, s_ini);
 }
 
+/* A monitor's refresh rate; 0 if Windows does not say. */
+static int hz_of(const char *device)
+{
+    DEVMODEA dm;
+    ZeroMemory(&dm, sizeof dm);
+    dm.dmSize = sizeof dm;
+    return EnumDisplaySettingsA(device, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1
+         ? (int)dm.dmDisplayFrequency : 0;
+}
+
+/* That of the monitor the launcher is on; 60 if unknown. */
+static int monitor_hz(void)
+{
+    MONITORINFOEXA mi;
+    int hz = 0;
+    ZeroMemory(&mi, sizeof mi);
+    mi.cbSize = sizeof mi;
+    if (GetMonitorInfoA(MonitorFromWindow(s_wnd, MONITOR_DEFAULTTOPRIMARY), (MONITORINFO *)&mi))
+        hz = hz_of(mi.szDevice);
+    return hz ? hz : 60;
+}
+
+/* That of the fastest monitor in use, which the game can be moved to; 0 if unknown. */
+static int fastest_hz(void)
+{
+    DISPLAY_DEVICEA dd;
+    DWORD i;
+    int hz, most = 0;
+    for (i = 0; ; i++) {
+        ZeroMemory(&dd, sizeof dd);
+        dd.cb = sizeof dd;
+        if (!EnumDisplayDevicesA(NULL, i, &dd, 0))
+            return most;
+        if ((dd.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) && (hz = hz_of(dd.DeviceName)) > most)
+            most = hz;
+    }
+}
+
 /* A folder next to the launcher, or beside the folder it is in (build\ in a
  * clone), that holds `file`. 0 = neither does. */
 static int find_near(const char *folder, const char *file, char *out, size_t n)
@@ -291,6 +343,7 @@ static void load_settings(void)
     SendDlgItemMessageA(s_wnd, ID_ASPECT, CB_SETCURSEL, ini_int("aspect", 0), 0);
     SendDlgItemMessageA(s_wnd, ID_MSAA, CB_SETCURSEL, ini_int("msaa", 2), 0);
     SendDlgItemMessageA(s_wnd, ID_ANISO, CB_SETCURSEL, ini_int("aniso", 3), 0);
+    SendDlgItemMessageA(s_wnd, ID_FRAMERATE, CB_SETCURSEL, ini_int("frame_rate", 1), 0);
     SendDlgItemMessageA(s_wnd, ID_AUDIO, CB_SETCURSEL, ini_int("audio_output", 0), 0);
     CheckDlgButton(s_wnd, ID_FULLSCREEN, ini_int("fullscreen", 0));
     CheckDlgButton(s_wnd, ID_CRT, ini_int("crt", 0));
@@ -311,6 +364,7 @@ static void save_settings(void)
     ini_set_int("aspect", (int)SendDlgItemMessageA(s_wnd, ID_ASPECT, CB_GETCURSEL, 0, 0));
     ini_set_int("msaa", (int)SendDlgItemMessageA(s_wnd, ID_MSAA, CB_GETCURSEL, 0, 0));
     ini_set_int("aniso", (int)SendDlgItemMessageA(s_wnd, ID_ANISO, CB_GETCURSEL, 0, 0));
+    ini_set_int("frame_rate", (int)SendDlgItemMessageA(s_wnd, ID_FRAMERATE, CB_GETCURSEL, 0, 0));
     ini_set_int("audio_output", (int)SendDlgItemMessageA(s_wnd, ID_AUDIO, CB_GETCURSEL, 0, 0));
     ini_set_int("fullscreen", IsDlgButtonChecked(s_wnd, ID_FULLSCREEN) == BST_CHECKED);
     ini_set_int("crt", IsDlgButtonChecked(s_wnd, ID_CRT) == BST_CHECKED);
@@ -366,6 +420,29 @@ static void play(void)
         aa = (int)SendDlgItemMessageA(s_wnd, ID_AUDIO, CB_GETCURSEL, 0, 0);
         SetEnvironmentVariableA("RECOMP_AUDIO_CHANNELS", aa >= 0 && aa < (int)(sizeof k_audio / sizeof k_audio[0])
                                                          ? k_audio[aa].value : NULL);
+    }
+    {
+        int fr = (int)SendDlgItemMessageA(s_wnd, ID_FRAMERATE, CB_GETCURSEL, 0, 0);
+        const char *v = fr >= 0 && fr < (int)(sizeof k_framerate / sizeof k_framerate[0]) ? k_framerate[fr].value : NULL;
+        int fps30 = v && !strcmp(v, "30");
+        char hz[16];
+        SetEnvironmentVariableA("RECOMP_FPS30", fps30 ? "1" : NULL);
+        if (fps30)
+            v = NULL;
+        if (v && !*v) {                 /* 90 to 240 Hz; the game's own 60 on a slower one, 240 on a faster */
+            snprintf(hz, sizeof hz, "%d", monitor_hz());
+            v = hz;
+        } else if (v && !(GetEnvironmentVariableA("RECOMP_VSYNC", hz, sizeof hz) && hz[0] == '0')) {
+            /* With vsync (off only by hand) no more images than the monitor's
+             * rate are seen, and the others cost the game frames. A rate one
+             * above it is the same one: Windows calls 119.88 Hz 119. */
+            int want = atoi(v) ? atoi(v) : 240, most = fastest_hz();
+            if (most && want > most + 1) {
+                snprintf(hz, sizeof hz, "%d", most);
+                v = hz;
+            }
+        }
+        SetEnvironmentVariableA("RECOMP_FPS", v);
     }
     SetEnvironmentVariableA("RECOMP_FULLSCREEN", IsDlgButtonChecked(s_wnd, ID_FULLSCREEN) ? "1" : NULL);
     SetEnvironmentVariableA("RECOMP_CRT", IsDlgButtonChecked(s_wnd, ID_CRT) ? "1" : NULL);
@@ -471,7 +548,7 @@ static void build(void)
 {
     int y = 14, i;
     HWND cb;
-    char auto_res[96];
+    char auto_res[96], auto_hz[64];
     add("STATIC", "SSX On Tour", 0, -1, 20, y, 300, 30, s_title);
     add("STATIC", "static recompilation for Windows", 0, -1, 170, y + 11, 300, 18, s_font);
     y += 44;
@@ -507,6 +584,14 @@ static void build(void)
     for (i = 0; i < (int)(sizeof k_aniso / sizeof k_aniso[0]); i++)
         SendMessageA(cb, CB_ADDSTRING, 0, (LPARAM)k_aniso[i].label);
     y += 30;
+    add("STATIC", "Frame rate", 0, -1, 20, y + 4, 115, 20, s_font);
+    cb = add("COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, ID_FRAMERATE, 140, y, 260, 200, s_font);
+    i = monitor_hz();
+    snprintf(auto_hz, sizeof auto_hz, i > 61 && i < 90 ? "Match the monitor (%d Hz: 60)"
+             : i > 240 ? "Match the monitor (%d Hz: 240)" : "Match the monitor (%d Hz)", i);
+    for (i = 0; i < (int)(sizeof k_framerate / sizeof k_framerate[0]); i++)
+        SendMessageA(cb, CB_ADDSTRING, 0, (LPARAM)(i == 2 ? auto_hz : k_framerate[i].label));
+    y += 30;
     add("STATIC", "Audio output", 0, -1, 20, y + 4, 115, 20, s_font);
     cb = add("COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, ID_AUDIO, 140, y, 260, 200, s_font);
     for (i = 0; i < (int)(sizeof k_audio / sizeof k_audio[0]); i++)
@@ -516,7 +601,7 @@ static void build(void)
     y += 24;
     add("BUTTON", "CRT TV shader (needs a resolution above 480p)", BS_AUTOCHECKBOX | WS_TABSTOP, ID_CRT, 20, y, 400, 22, s_font);
     y += 24;
-    add("BUTTON", "Ink && Color (outlines and richer colours)", BS_AUTOCHECKBOX | WS_TABSTOP, ID_INK, 20, y, 400, 22, s_font);
+    add("BUTTON", "Ink && Color (outlines and richer colours; 60 FPS only)", BS_AUTOCHECKBOX | WS_TABSTOP, ID_INK, 20, y, 400, 22, s_font);
     y += 24;
     add("BUTTON", "FPS counter (F3 toggles in game)", BS_AUTOCHECKBOX | WS_TABSTOP, ID_FPS, 20, y, 300, 22, s_font);
     y += 24;

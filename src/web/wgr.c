@@ -707,6 +707,53 @@ int vkr_apply(VkrContext *c, const VkrSettings *want)
 int vkr_msaa_ok(const VkrContext *c, int samples) { (void)c; return samples == 1; }
 float vkr_max_aniso(const VkrContext *c) { (void)c; return 1.0f; }
 
+/* Frame rates above 60 need textures shared with a D3D11 window (Windows). */
+int vkr_shared_wanted(VkrContext *c, uint32_t *w, uint32_t *h, uint8_t luid[8])
+{
+    (void)c; (void)w; (void)h; (void)luid;
+    return 0;
+}
+int vkr_shared_import(VkrContext *c, void *const handles[20], int n, uint32_t w, uint32_t h,
+                      const uint8_t luid[8])
+{
+    (void)c; (void)handles; (void)n; (void)w; (void)h; (void)luid;
+    return 0;
+}
+int vkr_frame_shared(VkrContext *c, int slot, uint32_t *w, uint32_t *h)
+{
+    (void)c; (void)slot; (void)w; (void)h;
+    return -1;
+}
+int vkr_frame_shared_extra(VkrContext *c, int slot, int k) { (void)c; (void)slot; return k < 0 ? 0 : -1; }
+int vkr_shared_active(const VkrContext *c) { (void)c; return 0; }
+void vkr_shared_claim_fn(VkrContext *c, int (*claim)(int)) { (void)c; (void)claim; }
+void vkr_hf_extra(VkrContext *c, int extra, int replay) { (void)c; (void)extra; (void)replay; }
+void vkr_hf_blend(VkrContext *c, const float *prev_in, const float (*prev_const)[4], float t)
+{
+    (void)c; (void)prev_in; (void)prev_const; (void)t;
+}
+void vkr_hf_capture(VkrContext *c, int on) { (void)c; (void)on; }
+int vkr_hf_last(VkrContext *c) { (void)c; return -1; }
+int vkr_hf_pairs_begin(VkrContext *c) { (void)c; return 0; }
+int vkr_hf_prev(VkrContext *c, int i, const float *prev_in, uint32_t in_bytes, const float (*prev_const)[4])
+{
+    (void)c; (void)i; (void)prev_in; (void)in_bytes; (void)prev_const;
+    return 0;
+}
+uint32_t vkr_hf_last_flat(VkrContext *c) { (void)c; return 0; }
+int vkr_hf_prev_flat(VkrContext *c, uint32_t at, const VkrVertex *v, const VkrVertex *prev, uint32_t n)
+{
+    (void)c; (void)at; (void)v; (void)prev; (void)n;
+    return 0;
+}
+void vkr_flat_at(VkrVertex *out, const VkrVertex *v, const VkrVertex *prev, uint32_t n, float t)
+{
+    (void)out; (void)v; (void)prev; (void)n; (void)t;
+}
+int vkr_hf_replay(VkrContext *c, float t) { (void)c; (void)t; return 0; }
+double vkr_wait_ms(VkrContext *c) { (void)c; return 0.0; }
+void vkr_want_full(VkrContext *c, int on) { (void)c; (void)on; }
+
 uint32_t vkr_width(const VkrContext *c) { return c->w; }
 uint32_t vkr_height(const VkrContext *c) { return c->h; }
 

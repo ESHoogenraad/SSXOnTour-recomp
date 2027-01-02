@@ -4,7 +4,8 @@
  * block, unlock, then read its tag again. Guest memory is a buffer.
  *
  * sub_000DE4F0, the race's update: it makes the main loop draw after every
- * second step only, and events must draw after every one. */
+ * second step only, and events must draw after every one. For frame rates
+ * above 60 it and the race's draw, sub_000DDEF0, tell src/hifps.c the steps. */
 #include "recomp/gen/recomp_types.h"
 #include "sprite_tag.h"
 #include <stdio.h>
@@ -25,6 +26,7 @@ RECOMP_TLS int g_fp_top;
 
 void sub_0021ED94(void);
 void sub_000DE4F0(void);
+void sub_000DDEF0(void);
 
 static int s_no_preempt, s_loader_waits;
 void xbox_NoPreemptEnter(void) { s_no_preempt++; }
@@ -47,9 +49,17 @@ void sub_0021ED94_gen(void)
 /* The race's update as the game has it: wait for two steps before drawing. */
 void sub_000DE4F0_gen(void) { ST8(APP + 0x38, 1); }
 
+/* The order of things: a step, the draw, and what src/hifps.c is told. */
+static char s_order[8];
+static uint32_t s_draw_result;
+static void add(char c) { size_t n = strlen(s_order); if (n + 1 < sizeof s_order) s_order[n] = c; }
+void sub_000DDEF0_gen(void) { add('d'); g_eax = s_draw_result; }
+void ssxot_HfStep(void) { add('s'); }
+void ssxot_HfPresent(void) { add('p'); }
+void ssxot_HfPresentUndo(void) { add('u'); }
+
 /* The rest of what ssxot_overrides.c links to; never called here. */
 #define UNUSED(name) void name(void) { fprintf(stderr, "unexpected call: " #name "\n"); abort(); }
-UNUSED(sub_000DDEF0_gen)
 UNUSED(sub_00094560_gen) UNUSED(sub_00094680_gen) UNUSED(sub_00094EB0_gen) UNUSED(sub_00095210_gen)
 UNUSED(sub_0009D060_gen) UNUSED(sub_0021E575_gen) UNUSED(sub_00221F4C_gen) UNUSED(sub_00225DEE_gen)
 UNUSED(sub_00226C8E_gen) UNUSED(sub_0022CF1C_gen) UNUSED(sub_002C0886_gen) UNUSED(sub_002C2730_gen)
@@ -69,6 +79,17 @@ static void check_draw_every_step(void)
     sub_000DE4F0();
     if (MEM8(APP + 0x38)) {
         fprintf(stderr, "FAIL events draw after every second step only\n");
+        fails++;
+    }
+}
+
+static void check_order(const char *what, void (*call)(void), uint32_t draw_result, const char *want)
+{
+    memset(s_order, 0, sizeof s_order);
+    s_draw_result = draw_result;
+    call();
+    if (strcmp(s_order, want)) {
+        fprintf(stderr, "FAIL %s: %s, want %s\n", what, s_order, want);
         fails++;
     }
 }
@@ -315,6 +336,9 @@ int main(void)
     g_xbox_mem_offset = (ptrdiff_t)((uintptr_t)s_ram - BASE);
     unsetenv("RECOMP_FPS30");           /* a player's own setting is no reason to fail */
     check_draw_every_step();
+    check_order("an update is one step", sub_000DE4F0, 0, "s");
+    check_order("a frame is told before it is drawn", sub_000DDEF0, 1, "pd");
+    check_order("and taken back when nothing was drawn", sub_000DDEF0, 0xFFFFFF00u, "pdu");
     check("end marker, nobody waiting", END_TAG, 0, 1);
     check("end marker, the loader waiting", END_TAG, 1, 1);
     check("ordinary block, the loader waiting", 0x12345678u, 1, 0);
