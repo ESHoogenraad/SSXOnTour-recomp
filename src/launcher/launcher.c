@@ -36,6 +36,7 @@ enum {
     ID_PATH = 100, ID_BROWSE, ID_STATUS,
     ID_RES, ID_ASPECT, ID_MSAA, ID_ANISO, ID_FRAMERATE, ID_AUDIO, ID_HUDEDGES, ID_FULLSCREEN, ID_CRT,
     ID_INK, ID_FPS,
+    ID_DRAWDIST, ID_LOD, ID_DRAWDIST_PCT, ID_LOD_PCT,
     ID_SKIPINTRO, ID_LOGLEVEL,
     ID_PAD0, ID_PAD1, ID_PAD2, ID_PAD3, ID_KEYS,
     ID_LOGS, ID_PLAY,
@@ -94,6 +95,18 @@ static const struct { const char *label, *value; } k_msaa[] = {
     {"4x MSAA (smooth edges)", "4"},
     {"8x MSAA", "8"},
 };
+
+/* The two sliders of the game's F1 menu (src/f1_menu.c), which saves them to the
+ * same ini. In percent, up to most, orange from line on and red from tricky on;
+ * a slider's position counts steps from PCT_MIN. */
+#define PCT_MIN   50
+#define PCT_GAME  100                   /* as the game has it, a grey line */
+#define PCT_STEP  5
+static const struct { int id, id_pct; const char *key, *var, *label; int most, line, tricky; } k_sliders[] = {
+    {ID_DRAWDIST, ID_DRAWDIST_PCT, "draw_distance", "RECOMP_DRAW_DIST", "Draw distance", 350, 135, 180},
+    {ID_LOD, ID_LOD_PCT, "lod", "RECOMP_LOD", "Detail distance", 350, 200, 300},
+};
+#define SLIDERS ((int)(sizeof k_sliders / sizeof k_sliders[0]))
 
 static HINSTANCE s_inst;
 static HWND s_wnd;
@@ -271,6 +284,62 @@ static void ini_set_int(const char *key, int v)
     WritePrivateProfileStringA("launcher", key, b, s_ini);
 }
 
+static int slider_pct(int i)
+{
+    return PCT_MIN + PCT_STEP * (int)SendDlgItemMessageA(s_wnd, k_sliders[i].id, TBM_GETPOS, 0, 0);
+}
+
+static void slider_text(int i)
+{
+    char t[48];
+    int v = slider_pct(i);
+    snprintf(t, sizeof t, "%d%%  %s", v, v >= k_sliders[i].tricky ? "Tricky!!"
+             : v >= k_sliders[i].line ? "High" : "");
+    SetDlgItemTextA(s_wnd, k_sliders[i].id_pct, t);
+    InvalidateRect(GetDlgItem(s_wnd, k_sliders[i].id), NULL, FALSE);
+}
+
+/* The groove: yellow up to the thumb, orange from the line on, red from tricky on; paler past the thumb. */
+static void band(HDC dc, int x0, int y0, int x1, int y1, COLORREF c)
+{
+    RECT r;
+    HBRUSH b = CreateSolidBrush(c);
+    SetRect(&r, x0, y0, x1, y1);
+    if (x1 > x0)
+        FillRect(dc, &r, b);
+    DeleteObject(b);
+}
+
+static LRESULT slider_draw(const NMCUSTOMDRAW *cd, int i)
+{
+    RECT ch, th;
+    int x0, x1, xk, xm, xr, xn, ym, t = S(2);
+    if (cd->dwDrawStage == CDDS_PREPAINT)
+        return CDRF_NOTIFYITEMDRAW;
+    if (cd->dwDrawStage != CDDS_ITEMPREPAINT || cd->dwItemSpec != TBCD_CHANNEL)
+        return CDRF_DODEFAULT;
+    SendMessageA(cd->hdr.hwndFrom, TBM_GETCHANNELRECT, 0, (LPARAM)&ch);
+    SendMessageA(cd->hdr.hwndFrom, TBM_GETTHUMBRECT, 0, (LPARAM)&th);
+    /* The thumb's middle travels from half a thumb inside one end to the other. */
+    x0 = ch.left + (th.right - th.left) / 2;
+    x1 = ch.right - (th.right - th.left) / 2;
+    xk = (th.left + th.right) / 2;
+    xm = x0 + MulDiv(x1 - x0, k_sliders[i].line - PCT_MIN, k_sliders[i].most - PCT_MIN);
+    xr = x0 + MulDiv(x1 - x0, k_sliders[i].tricky - PCT_MIN, k_sliders[i].most - PCT_MIN);
+    xn = x0 + MulDiv(x1 - x0, PCT_GAME - PCT_MIN, k_sliders[i].most - PCT_MIN);
+    ym = (ch.top + ch.bottom) / 2;
+    band(cd->hdc, ch.left, ym - t, xm, ym + t, RGB(205, 210, 218));
+    band(cd->hdc, xm, ym - t, xr, ym + t, RGB(250, 215, 175));
+    band(cd->hdc, xr, ym - t, ch.right, ym + t, RGB(240, 190, 185));
+    band(cd->hdc, ch.left, ym - t, xk < xm ? xk : xm, ym + t, RGB(250, 190, 40));
+    band(cd->hdc, xm, ym - t, xk < xr ? xk : xr, ym + t, RGB(240, 120, 0));
+    band(cd->hdc, xr, ym - t, xk, ym + t, RGB(215, 35, 25));
+    band(cd->hdc, xn - S(1), ym - S(7), xn + S(1), ym + S(7), RGB(130, 138, 150));
+    band(cd->hdc, xm - S(1), ym - S(10), xm + S(1), ym + S(10), RGB(240, 120, 0));
+    band(cd->hdc, xr - S(1), ym - S(10), xr + S(1), ym + S(10), RGB(215, 35, 25));
+    return CDRF_SKIPDEFAULT;
+}
+
 /* A monitor's refresh rate; 0 if Windows does not say. */
 static int hz_of(const char *device)
 {
@@ -345,6 +414,14 @@ static void load_settings(void)
     SendDlgItemMessageA(s_wnd, ID_ANISO, CB_SETCURSEL, ini_int("aniso", 3), 0);
     SendDlgItemMessageA(s_wnd, ID_FRAMERATE, CB_SETCURSEL, ini_int("frame_rate", 1), 0);
     SendDlgItemMessageA(s_wnd, ID_AUDIO, CB_SETCURSEL, ini_int("audio_output", 0), 0);
+    {
+        int i;
+        for (i = 0; i < SLIDERS; i++) {         /* the slider keeps a value in its range */
+            SendDlgItemMessageA(s_wnd, k_sliders[i].id, TBM_SETPOS, TRUE,
+                                (ini_int(k_sliders[i].key, PCT_GAME) - PCT_MIN) / PCT_STEP);
+            slider_text(i);
+        }
+    }
     CheckDlgButton(s_wnd, ID_FULLSCREEN, ini_int("fullscreen", 0));
     CheckDlgButton(s_wnd, ID_CRT, ini_int("crt", 0));
     CheckDlgButton(s_wnd, ID_INK, ini_int("ink", 0));
@@ -366,6 +443,11 @@ static void save_settings(void)
     ini_set_int("aniso", (int)SendDlgItemMessageA(s_wnd, ID_ANISO, CB_GETCURSEL, 0, 0));
     ini_set_int("frame_rate", (int)SendDlgItemMessageA(s_wnd, ID_FRAMERATE, CB_GETCURSEL, 0, 0));
     ini_set_int("audio_output", (int)SendDlgItemMessageA(s_wnd, ID_AUDIO, CB_GETCURSEL, 0, 0));
+    {
+        int i;
+        for (i = 0; i < SLIDERS; i++)
+            ini_set_int(k_sliders[i].key, slider_pct(i));
+    }
     ini_set_int("fullscreen", IsDlgButtonChecked(s_wnd, ID_FULLSCREEN) == BST_CHECKED);
     ini_set_int("crt", IsDlgButtonChecked(s_wnd, ID_CRT) == BST_CHECKED);
     ini_set_int("ink", IsDlgButtonChecked(s_wnd, ID_INK) == BST_CHECKED);
@@ -443,6 +525,14 @@ static void play(void)
             }
         }
         SetEnvironmentVariableA("RECOMP_FPS", v);
+    }
+    {
+        int i;
+        for (i = 0; i < SLIDERS; i++) {
+            char pct[8];
+            snprintf(pct, sizeof pct, "%d", slider_pct(i));
+            SetEnvironmentVariableA(k_sliders[i].var, pct);
+        }
     }
     SetEnvironmentVariableA("RECOMP_FULLSCREEN", IsDlgButtonChecked(s_wnd, ID_FULLSCREEN) ? "1" : NULL);
     SetEnvironmentVariableA("RECOMP_CRT", IsDlgButtonChecked(s_wnd, ID_CRT) ? "1" : NULL);
@@ -596,6 +686,14 @@ static void build(void)
     cb = add("COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, ID_AUDIO, 140, y, 260, 200, s_font);
     for (i = 0; i < (int)(sizeof k_audio / sizeof k_audio[0]); i++)
         SendMessageA(cb, CB_ADDSTRING, 0, (LPARAM)k_audio[i].label);
+    for (i = 0; i < SLIDERS; i++) {
+        y += 30;
+        add("STATIC", k_sliders[i].label, 0, -1, 20, y + 4, 115, 20, s_font);
+        cb = add(TRACKBAR_CLASSA, "", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, k_sliders[i].id, 134, y, 184, 26, s_font);
+        SendMessageA(cb, TBM_SETRANGE, FALSE, MAKELPARAM(0, (k_sliders[i].most - PCT_MIN) / PCT_STEP));
+        SendMessageA(cb, TBM_SETPAGESIZE, 0, 5);
+        add("STATIC", "", 0, k_sliders[i].id_pct, 324, y + 4, 194, 20, s_font);
+    }
     y += 32;
     add("BUTTON", "Fullscreen (F11 toggles in game)", BS_AUTOCHECKBOX | WS_TABSTOP, ID_FULLSCREEN, 20, y, 300, 22, s_font);
     y += 24;
@@ -652,6 +750,21 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
         case ID_LOGS: open_logs(); return 0;
         }
         break;
+    case WM_HSCROLL: {
+        int i;
+        for (i = 0; i < SLIDERS; i++)
+            if ((HWND)l == GetDlgItem(h, k_sliders[i].id))
+                slider_text(i);
+        return 0;
+    }
+    case WM_NOTIFY: {
+        const NMHDR *n = (const NMHDR *)l;
+        int i;
+        for (i = 0; n->code == NM_CUSTOMDRAW && i < SLIDERS; i++)
+            if (n->idFrom == (UINT_PTR)k_sliders[i].id)
+                return slider_draw((const NMCUSTOMDRAW *)l, i);
+        break;
+    }
     case WM_TIMER:
         update_pads();
         return 0;
@@ -660,6 +773,12 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
         SetBkMode(dc, TRANSPARENT);
         if ((HWND)l == GetDlgItem(h, ID_STATUS))
             SetTextColor(dc, s_game_ok ? RGB(0, 120, 40) : RGB(190, 40, 30));
+        {
+            int i;
+            for (i = 0; i < SLIDERS; i++)
+                if ((HWND)l == GetDlgItem(h, k_sliders[i].id_pct) && slider_pct(i) >= k_sliders[i].line)
+                    SetTextColor(dc, slider_pct(i) >= k_sliders[i].tricky ? RGB(215, 35, 25) : RGB(205, 100, 0));
+        }
         return (LRESULT)s_bg;
     }
     case WM_CLOSE:
@@ -694,9 +813,9 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     ReleaseDC(NULL, dc);
     {
         /* The window does not scroll: on a small screen with a large scale (1080p at 150 %) it is
-         * drawn smaller instead, so that Play stays on the screen. About 820 units with the frame. */
+         * drawn smaller instead, so that Play stays on the screen. About 880 units with the frame. */
         RECT wa;
-        int most = SystemParametersInfoA(SPI_GETWORKAREA, 0, &wa, 0) ? MulDiv(wa.bottom - wa.top, 96, 820) : s_dpi;
+        int most = SystemParametersInfoA(SPI_GETWORKAREA, 0, &wa, 0) ? MulDiv(wa.bottom - wa.top, 96, 880) : s_dpi;
         if (s_dpi > most) s_dpi = most < 72 ? 72 : most;
     }
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);

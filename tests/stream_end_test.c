@@ -17,6 +17,9 @@
 #define FREE_TAG  0xFFFFFFFEu
 #define APP_PTR   0x003E29D0u           /* the main loop's object */
 #define APP       (BASE + 0x200u)
+#define RACE      (BASE + 0x400u)       /* with one camera */
+#define CAMS      (BASE + 0x500u)
+#define CAM       (BASE + 0x600u)
 
 static uint32_t s_ram[(APP_PTR + 4u - BASE) / 4u];
 ptrdiff_t g_xbox_mem_offset;
@@ -53,10 +56,14 @@ void sub_000DE4F0_gen(void) { ST8(APP + 0x38, 1); }
 static char s_order[8];
 static uint32_t s_draw_result;
 static void add(char c) { size_t n = strlen(s_order); if (n + 1 < sizeof s_order) s_order[n] = c; }
-void sub_000DDEF0_gen(void) { add('d'); g_eax = s_draw_result; }
+static float s_far_drawn;               /* the camera's far limit while the race is drawn */
+void sub_000DDEF0_gen(void) { add('d'); s_far_drawn = MEMF(CAM + 0x1c); g_eax = s_draw_result; }
 void ssxot_HfStep(void) { add('s'); }
 void ssxot_HfPresent(void) { add('p'); }
 void ssxot_HfPresentUndo(void) { add('u'); }
+int ssxot_F1Frozen(void) { return 0; }             /* the F1 menu (src/f1_menu.c) is closed */
+float ssxot_DrawScale(void) { return 1.5f; }
+float ssxot_LodScale(void) { return 1.0f; }
 
 /* The rest of what ssxot_overrides.c links to; never called here. */
 #define UNUSED(name) void name(void) { fprintf(stderr, "unexpected call: " #name "\n"); abort(); }
@@ -70,6 +77,7 @@ UNUSED(xbox_Nv2aSwmHandled)
 UNUSED(GetTickCount)
 #endif
 UNUSED(sub_001D84F0_gen)
+UNUSED(sub_0001F030_gen) UNUSED(sub_00063520_gen) UNUSED(sub_0015A6E0_gen) UNUSED(sub_001D9540_gen)
 
 static int fails;
 
@@ -87,6 +95,9 @@ static void check_order(const char *what, void (*call)(void), uint32_t draw_resu
 {
     memset(s_order, 0, sizeof s_order);
     s_draw_result = draw_result;
+    ST32(RACE + 0x68, CAMS); ST32(CAMS, 1); ST32(CAMS + 0x28, CAM);
+    MEMF(CAM + 0x1c) = 30000.0f;
+    g_ecx = RACE;
     call();
     if (strcmp(s_order, want)) {
         fprintf(stderr, "FAIL %s: %s, want %s\n", what, s_order, want);
@@ -339,6 +350,10 @@ int main(void)
     check_order("an update is one step", sub_000DE4F0, 0, "s");
     check_order("a frame is told before it is drawn", sub_000DDEF0, 1, "pd");
     check_order("and taken back when nothing was drawn", sub_000DDEF0, 0xFFFFFF00u, "pdu");
+    if (s_far_drawn != 45000.0f || MEMF(CAM + 0x1c) != 30000.0f) {
+        fprintf(stderr, "FAIL draw distance 150%%: drawn to %.0f, then %.0f\n", s_far_drawn, MEMF(CAM + 0x1c));
+        fails++;
+    }
     check("end marker, nobody waiting", END_TAG, 0, 1);
     check("end marker, the loader waiting", END_TAG, 1, 1);
     check("ordinary block, the loader waiting", 0x12345678u, 1, 0);

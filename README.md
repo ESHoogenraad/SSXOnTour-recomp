@@ -179,7 +179,7 @@ The `tools/play.sh` commands below are for Linux. On Windows, use the launcher.
 | Z / X / A / S | A / B / X / Y | Q / E | White / Black |
 | 1 / 3 | Left / right trigger | Arrow keys | D-pad |
 | Numpad 8 4 2 6 | Left stick | I J K L | Right stick |
-| F11 or Alt+Enter | Fullscreen | | |
+| F11 or Alt+Enter | Fullscreen | F1 (Windows) | Draw distance and LOD |
 
 **Saves** go to `~/.local/share/xboxrecomp/UDATA/45410082/`, on Windows to
 `%LOCALAPPDATA%\xboxrecomp\UDATA\45410082\`.
@@ -190,6 +190,10 @@ Alt+Enter switches in the game. `tools/play.sh` starts in a window unless you se
 **Widescreen:** "Aspect ratio" in the launcher. Auto follows your monitor, then the window's shape when you resize
 it; "4:3 (original)" turns it off. Without the launcher: `RECOMP_WIDESCREEN=16:9 tools/play.sh` (or `21:9`, `32:9`,
 `0`). Untick "HUD at the screen edges" to keep the HUD in the middle 4:3.
+
+**Draw distance and LOD** (Windows): two sliders in the launcher, and in the game with F1 or Back + Start. 100% is the
+game's own; down to 50% helps a slow PC, and from the red line on you pay a lot for little. A race waits while the menu is
+open. Closing it saves the values for the next start. Without the launcher: `RECOMP_DRAW_DIST=125`, `RECOMP_LOD=150`.
 
 **Frame rate:** events draw 60 frames a second, like the menus; on the Xbox they draw 30. The game's speed is the same.
 A computer that cannot keep up draws fewer frames, less evenly. `RECOMP_FPS30=1` gives the Xbox's 30 back:

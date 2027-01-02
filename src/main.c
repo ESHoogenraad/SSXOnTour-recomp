@@ -1359,6 +1359,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
             extern void ssx3_MarkStart(void);
             ssx3_MarkStart();       /* F12 / both sticks: a player mark in the log */
         }
+        {
+            extern void ssxot_F1MenuStart(void);
+            ssxot_F1MenuStart();    /* F1: draw distance and LOD */
+        }
     }
 
     /* Step 7: Call the recompiled entry point */

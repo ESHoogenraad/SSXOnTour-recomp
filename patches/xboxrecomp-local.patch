@@ -1804,7 +1804,7 @@ index 0000000..fb9b286
 +
 +#endif /* SDL_PADS_H */
 diff --git i/src/input/xinput_device.c w/src/input/xinput_device.c
-index a91edbe..b200ca2 100644
+index a91edbe..4ba0802 100644
 --- i/src/input/xinput_device.c
 +++ w/src/input/xinput_device.c
 @@ -6,13 +6,142 @@
@@ -1960,7 +1960,7 @@ index a91edbe..b200ca2 100644
  
  static BOOL  g_controller_connected[XBOX_MAX_CONTROLLERS] = { FALSE };
  static DWORD g_last_packet[XBOX_MAX_CONTROLLERS] = { 0 };
-@@ -87,48 +216,54 @@ static SHORT axis_from_keys(int negative, int positive)
+@@ -87,53 +216,76 @@ static SHORT axis_from_keys(int negative, int positive)
  static void keyboard_state(XBOX_INPUT_STATE *pState)
  {
      static DWORD packet;
@@ -2041,7 +2041,29 @@ index a91edbe..b200ca2 100644
          g_controller_connected[i] = (result == ERROR_SUCCESS);
      }
  }
-@@ -141,7 +276,17 @@ DWORD xbox_InputGetState(DWORD dwPort, XBOX_INPUT_STATE *pState)
+ 
++static DWORD host_input_state(DWORD dwPort, XBOX_INPUT_STATE *pState);
++static volatile LONG s_input_blocked;
++
++/* While a menu of the host is open the game sees every pad at rest. */
++void xbox_InputSetBlocked(int on)
++{
++    InterlockedExchange(&s_input_blocked, on != 0);
++}
++
+ DWORD xbox_InputGetState(DWORD dwPort, XBOX_INPUT_STATE *pState)
++{
++    DWORD r = host_input_state(dwPort, pState);
++    if (r == ERROR_SUCCESS && s_input_blocked)
++        memset(&pState->Gamepad, 0, sizeof pState->Gamepad);
++    return r;
++}
++
++static DWORD host_input_state(DWORD dwPort, XBOX_INPUT_STATE *pState)
+ {
+     XINPUT_STATE xi_state;
+     DWORD result;
+@@ -141,7 +293,17 @@ DWORD xbox_InputGetState(DWORD dwPort, XBOX_INPUT_STATE *pState)
      if (dwPort >= XBOX_MAX_CONTROLLERS || !pState)
          return ERROR_DEVICE_NOT_CONNECTED;
  
@@ -2060,7 +2082,7 @@ index a91edbe..b200ca2 100644
      if (result != ERROR_SUCCESS) {
          g_controller_connected[dwPort] = FALSE;
          if (dwPort == 0 && keyboard_enabled()) {
-@@ -156,22 +301,25 @@ DWORD xbox_InputGetState(DWORD dwPort, XBOX_INPUT_STATE *pState)
+@@ -156,22 +318,25 @@ DWORD xbox_InputGetState(DWORD dwPort, XBOX_INPUT_STATE *pState)
  
      memset(pState, 0, sizeof(XBOX_INPUT_STATE));
      pState->dwPacketNumber = xi_state.dwPacketNumber;
@@ -2102,7 +2124,7 @@ index a91edbe..b200ca2 100644
  
      pState->Gamepad.sThumbLX = xi_state.Gamepad.sThumbLX;
      pState->Gamepad.sThumbLY = xi_state.Gamepad.sThumbLY;
-@@ -216,10 +364,16 @@ DWORD xbox_InputSetState(DWORD dwPort, const XBOX_VIBRATION *pVibration)
+@@ -216,10 +381,16 @@ DWORD xbox_InputSetState(DWORD dwPort, const XBOX_VIBRATION *pVibration)
  
      if (dwPort >= XBOX_MAX_CONTROLLERS || !pVibration)
          return ERROR_DEVICE_NOT_CONNECTED;
@@ -2120,7 +2142,7 @@ index a91edbe..b200ca2 100644
  }
  
  BOOL xbox_InputIsConnected(DWORD dwPort)
-@@ -236,6 +390,15 @@ DWORD xbox_InputGetCapabilities(DWORD dwPort, DWORD dwFlags, XBOX_INPUT_CAPABILI
+@@ -236,6 +407,15 @@ DWORD xbox_InputGetCapabilities(DWORD dwPort, DWORD dwFlags, XBOX_INPUT_CAPABILI
      if (dwPort >= XBOX_MAX_CONTROLLERS || !pCaps)
          return ERROR_DEVICE_NOT_CONNECTED;
  
@@ -2136,7 +2158,7 @@ index a91edbe..b200ca2 100644
      result = XInputGetCapabilities(dwPort, dwFlags, &xi_caps);
      if (result != ERROR_SUCCESS) return result;
  
-@@ -251,42 +414,236 @@ DWORD xbox_InputGetCapabilities(DWORD dwPort, DWORD dwFlags, XBOX_INPUT_CAPABILI
+@@ -251,42 +431,236 @@ DWORD xbox_InputGetCapabilities(DWORD dwPort, DWORD dwFlags, XBOX_INPUT_CAPABILI
  /* ====================  SDL2 GameController backend  ===================== */
  /* ======================================================================== */
  
@@ -2381,7 +2403,7 @@ index a91edbe..b200ca2 100644
          return ERROR_DEVICE_NOT_CONNECTED;
      }
  
-@@ -335,6 +692,8 @@ DWORD xbox_InputGetState(DWORD dwPort, XBOX_INPUT_STATE *pState)
+@@ -335,6 +709,8 @@ DWORD xbox_InputGetState(DWORD dwPort, XBOX_INPUT_STATE *pState)
      pState->Gamepad.sThumbRY =
          (SHORT)(-1 - SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_RIGHTY));
  
@@ -12931,8 +12953,233 @@ index 0000000..165eab0
 +{
 +    return s_lut_serial;
 +}
+diff --git i/src/video/fb_menu.h w/src/video/fb_menu.h
+new file mode 100644
+index 0000000..ddacfe5
+--- /dev/null
++++ w/src/video/fb_menu.h
+@@ -0,0 +1,32 @@
++/* A host-side menu drawn over the picture by fb_present.c (Windows): a title,
++ * rows with a label, a value and optionally a slider, and a line of help.
++ * The title's port fills it in and handles the keys. */
++#ifndef FB_MENU_H
++#define FB_MENU_H
++
++#define FB_MENU_ROWS 16
++
++typedef struct {
++    char  label[48], value[24];
++    float slider;                       /* 0..1, below 0 = no slider */
++    float normal;                       /* 0..1: a small grey line at the usual value; 0 = none */
++    float mark;                         /* 0..1: an orange line on the slider, orange from there; 0 = none */
++    float mark2;                        /* 0..1: a red one further on, red from there; 0 = none */
++} FbMenuRow;
++
++typedef struct {
++    char      title[48], help[96];
++    char      warning[64];              /* beside the title, in the selected row's colour; may be empty */
++    int       n, selected;
++    FbMenuRow row[FB_MENU_ROWS];
++} FbMenu;
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++/* Shows a copy of m from the next image on; NULL takes the menu away. Any thread. */
++void xbox_FramebufferMenu(const FbMenu *m);
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git i/src/video/fb_menu_draw.h w/src/video/fb_menu_draw.h
+new file mode 100644
+index 0000000..19e6201
+--- /dev/null
++++ w/src/video/fb_menu_draw.h
+@@ -0,0 +1,181 @@
++/* The menu of fb_menu.h as a box of pixels: part of fb_present.c. */
++#include "fb_menu.h"
++
++static FbMenu        s_menu;
++static volatile LONG s_menu_on, s_menu_serial;
++static SRWLOCK       s_menu_lock = SRWLOCK_INIT;
++
++/* The painted box and its place in the frame; window thread only. */
++static uint32_t *s_menu_px;
++static int       s_menu_w, s_menu_h, s_menu_x, s_menu_y;
++
++void xbox_FramebufferMenu(const FbMenu *m)
++{
++    AcquireSRWLockExclusive(&s_menu_lock);
++    if (m)
++        s_menu = *m;
++    ReleaseSRWLockExclusive(&s_menu_lock);
++    InterlockedIncrement(&s_menu_serial);
++    InterlockedExchange(&s_menu_on, m != NULL);
++}
++
++static void menu_fill(HDC dc, int x0, int y0, int x1, int y1, COLORREF c)
++{
++    RECT r;
++    HBRUSH b = CreateSolidBrush(c);
++    SetRect(&r, x0, y0, x1, y1);
++    FillRect(dc, &r, b);
++    DeleteObject(b);
++}
++
++static void menu_text(HDC dc, HFONT f, const char *s, int x0, int y0, int x1, int y1, UINT how, COLORREF c)
++{
++    RECT r;
++    HGDIOBJ old = SelectObject(dc, f);
++    SetRect(&r, x0, y0, x1, y1);
++    SetTextColor(dc, c);
++    DrawTextA(dc, s, -1, &r, how | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
++    SelectObject(dc, old);
++}
++
++/* 0, or how far a row's slider is: 1 from its orange line on, 2 from the red one. */
++static int menu_over(const FbMenuRow *r)
++{
++    if (r->mark2 > 0.0f && r->slider > r->mark2 - 0.001f)
++        return 2;
++    return r->mark > 0.0f && r->slider > r->mark - 0.001f;
++}
++
++/* The part of the slider from one of its lines on, and that line. */
++static void menu_mark(HDC dc, float mark, int x0, int x1, int xk, int ym, int t, float u, COLORREF dim, COLORREF full,
++                      COLORREF line)
++{
++    int xm = x0 + (int)((float)(x1 - x0) * mark), half = (int)(1.5f * u) + 1;
++    if (mark <= 0.0f)
++        return;
++    menu_fill(dc, xm, ym - t, x1, ym + t, dim);
++    if (xk > xm)
++        menu_fill(dc, xm, ym - t, xk, ym + t, full);
++    menu_fill(dc, xm - half, ym - (int)(17 * u), xm + half, ym + (int)(17 * u), line);
++}
++
++static HFONT menu_font(int px, int weight)
++{
++    return CreateFontW(-px, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
++}
++
++/* Paints the box again when the menu or the frame's size changed. 0 = no menu. */
++static int menu_ready(uint32_t fw, uint32_t fh)
++{
++    static LONG painted = -1;
++    static uint32_t for_w, for_h;
++    static const COLORREF warn[3] = {RGB(178, 186, 198), RGB(255, 140, 40), RGB(255, 96, 80)};
++    LONG serial;
++    FbMenu m;
++    float u;
++    int w, h, row, pad, i;
++    BITMAPINFO bi;
++    void *bits = NULL;
++    HDC dc;
++    HBITMAP bmp;
++    HGDIOBJ old;
++    HFONT big, normal, small_;
++
++    if (!s_menu_on || fw < 160 || fh < 120)
++        return 0;
++    serial = s_menu_serial;
++    if (serial == painted && fw == for_w && fh == for_h)
++        return s_menu_px != NULL;
++    AcquireSRWLockShared(&s_menu_lock);
++    m = s_menu;
++    ReleaseSRWLockShared(&s_menu_lock);
++    if (m.n > FB_MENU_ROWS) m.n = FB_MENU_ROWS;
++
++    u = (float)fh / 1080.0f;
++    if ((float)fw < 660.0f * u) u = (float)fw / 660.0f;
++    if (u < 0.4f) u = 0.4f;
++    pad = (int)(24 * u);
++    row = (int)(52 * u);
++    w = (int)(620 * u);
++    h = (int)(64 * u) + m.n * row + (int)(52 * u);
++    if (w > (int)fw) w = (int)fw;
++    if (h > (int)fh) h = (int)fh;
++
++    ZeroMemory(&bi, sizeof bi);
++    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
++    bi.bmiHeader.biWidth = w;
++    bi.bmiHeader.biHeight = -h;
++    bi.bmiHeader.biPlanes = 1;
++    bi.bmiHeader.biBitCount = 32;
++    dc = CreateCompatibleDC(NULL);
++    bmp = dc ? CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0) : NULL;
++    if (!bmp) {
++        if (dc) DeleteDC(dc);
++        return 0;
++    }
++    old = SelectObject(dc, bmp);
++    SetBkMode(dc, TRANSPARENT);
++    big = menu_font((int)(28 * u), FW_SEMIBOLD);
++    normal = menu_font((int)(22 * u), FW_NORMAL);
++    small_ = menu_font((int)(17 * u), FW_NORMAL);
++
++    menu_fill(dc, 0, 0, w, h, RGB(16, 20, 28));
++    menu_fill(dc, 0, 0, w, (int)(4 * u) + 1, RGB(255, 176, 32));
++    menu_text(dc, big, m.title, pad, (int)(8 * u), w - pad, (int)(60 * u), DT_LEFT, RGB(255, 255, 255));
++    menu_text(dc, small_, m.warning, (int)(210 * u), (int)(8 * u), w - pad, (int)(60 * u), DT_RIGHT,
++              warn[m.selected >= 0 && m.selected < m.n ? menu_over(&m.row[m.selected]) : 0]);
++    for (i = 0; i < m.n; i++) {
++        const FbMenuRow *r = &m.row[i];
++        int over = menu_over(r);
++        int y0 = (int)(64 * u) + i * row, y1 = y0 + row, sel = i == m.selected;
++        COLORREF c = sel ? RGB(255, 255, 255) : RGB(178, 186, 198);
++        if (sel)
++            menu_fill(dc, pad / 2, y0 + 1, w - pad / 2, y1 - 1, RGB(38, 60, 92));
++        menu_text(dc, normal, r->label, pad, y0, (int)(260 * u), y1, DT_LEFT, c);
++        menu_text(dc, normal, r->value, w - pad - (int)(110 * u), y0, w - pad, y1, DT_RIGHT, over ? warn[over] : c);
++        if (r->slider >= 0.0f) {
++            int x0 = (int)(270 * u), x1 = w - pad - (int)(120 * u), ym = (y0 + y1) / 2, t = (int)(3 * u) + 1;
++            float s = r->slider > 1.0f ? 1.0f : r->slider;
++            int xk = x0 + (int)((float)(x1 - x0) * s), k = (int)(5 * u) + 1, kh = (int)(11 * u);
++            menu_fill(dc, x0, ym - t, x1, ym + t, RGB(70, 80, 96));
++            menu_fill(dc, x0, ym - t, xk, ym + t, RGB(255, 200, 70));
++            menu_mark(dc, r->mark, x0, x1, xk, ym, t, u, RGB(112, 74, 36), RGB(255, 120, 20), RGB(255, 140, 40));
++            menu_mark(dc, r->mark2, x0, x1, xk, ym, t, u, RGB(110, 44, 44), RGB(235, 48, 36), RGB(255, 96, 80));
++            if (r->normal > 0.0f) {
++                int xn = x0 + (int)((float)(x1 - x0) * r->normal), half = (int)(1.0f * u) + 1;
++                menu_fill(dc, xn - half, ym - kh, xn + half, ym + kh, RGB(150, 160, 174));
++            }
++            menu_fill(dc, xk - k, ym - kh, xk + k, ym + kh, sel ? RGB(255, 255, 255) : RGB(200, 206, 214));
++        }
++    }
++    menu_text(dc, small_, m.help, pad, h - (int)(48 * u), w - pad, h - (int)(6 * u), DT_LEFT, RGB(140, 150, 164));
++    GdiFlush();
++
++    free(s_menu_px);
++    s_menu_px = (uint32_t *)malloc((size_t)w * h * 4);
++    if (s_menu_px) {
++        memcpy(s_menu_px, bits, (size_t)w * h * 4);
++        s_menu_w = w; s_menu_h = h;
++        s_menu_x = (int)(40 * u);                       /* at the left: the middle of the view stays free */
++        s_menu_y = ((int)fh - h) / 2;
++        if (s_menu_x + w > (int)fw) s_menu_x = ((int)fw - w) / 2;
++        painted = serial;
++        for_w = fw; for_h = fh;
++    }
++    DeleteObject(big); DeleteObject(normal); DeleteObject(small_);
++    SelectObject(dc, old);
++    DeleteObject(bmp);
++    DeleteDC(dc);
++    return s_menu_px != NULL;
++}
++
++/* Into the frame's own pixels. */
++static int menu_draw(uint32_t *px, uint32_t w, uint32_t h)
++{
++    int y;
++    if (!px || !menu_ready(w, h))
++        return 0;
++    for (y = 0; y < s_menu_h; y++)
++        memcpy(px + (size_t)(s_menu_y + y) * w + s_menu_x, s_menu_px + (size_t)y * s_menu_w, (size_t)s_menu_w * 4);
++    return 1;
++}
 diff --git i/src/video/fb_present.c w/src/video/fb_present.c
-index 08bae4b..9753d7c 100644
+index 08bae4b..5708858 100644
 --- i/src/video/fb_present.c
 +++ w/src/video/fb_present.c
 @@ -15,12 +15,17 @@
@@ -13169,7 +13416,7 @@ index 08bae4b..9753d7c 100644
  }
  
  int xbox_FramebufferKeyDown(int vk)
-@@ -140,18 +323,244 @@ int xbox_FramebufferKeyDown(int vk)
+@@ -140,18 +323,246 @@ int xbox_FramebufferKeyDown(int vk)
      return s_key_down[vk] != 0;
  }
  
@@ -13299,11 +13546,13 @@ index 08bae4b..9753d7c 100644
 +    return NULL;                        /* space */
 +}
 +
++#include "fb_menu_draw.h"       /* xbox_FramebufferMenu */
++
 +static void fps_overlay_draw(uint32_t *px, uint32_t w, uint32_t h)
 +{
 +    char text[48];
 +    int sc = (int)(h / 240u), len, i, x0, y0, bw, bh, x, y;
-+    if (!fps_overlay_on() || !px || w < 64 || h < 32)
++    if (menu_draw(px, w, h) || !fps_overlay_on() || !px || w < 64 || h < 32)
 +        return;
 +    memcpy(text, s_overlay_text, sizeof text);
 +    text[sizeof text - 1] = 0;
@@ -13415,7 +13664,7 @@ index 08bae4b..9753d7c 100644
          /* RECOMP_KEY_TRACE: each key as it arrives, edge-triggered.
           *
           * The obvious diagnostic -- sampling which keys are held, once a
-@@ -179,7 +588,12 @@ static LRESULT CALLBACK fb_wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
+@@ -179,7 +590,12 @@ static LRESULT CALLBACK fb_wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
      /* Alt-tabbing away with a key held would leave it held for ever. */
      case WM_KILLFOCUS:
          memset((void *)s_key_down, 0, sizeof s_key_down);
@@ -13428,7 +13677,7 @@ index 08bae4b..9753d7c 100644
      }
      return DefWindowProcA(h, m, w, l);
  }
-@@ -217,32 +631,55 @@ static void fb_convert(const uint8_t *src, uint32_t bpp)
+@@ -217,32 +633,55 @@ static void fb_convert(const uint8_t *src, uint32_t bpp)
   * A black window is ambiguous: it means either that the read path is wrong or
   * that the title really did render black. Dumping the same converted pixels
   * the window draws settles which, and does it without a screenshot. */
@@ -13492,7 +13741,7 @@ index 08bae4b..9753d7c 100644
              line[x * 3 + 0] = (uint8_t)(src[x] & 0xFF);
              line[x * 3 + 1] = (uint8_t)((src[x] >> 8) & 0xFF);
              line[x * 3 + 2] = (uint8_t)((src[x] >> 16) & 0xFF);
-@@ -250,12 +687,551 @@ int xbox_FramebufferDumpBmp(const char *path)
+@@ -250,12 +689,555 @@ int xbox_FramebufferDumpBmp(const char *path)
          fwrite(line, 1, row, f);
      }
      free(line);
@@ -13847,12 +14096,16 @@ index 08bae4b..9753d7c 100644
 +
 +/* The F3 counter as its own small box for a shared frame (the pixel path
 + * draws it into the frame): fps_overlay_draw's box and text, alone. */
-+static void overlay_box_for(uint32_t frame_h)
++static void overlay_box_for(uint32_t frame_w, uint32_t frame_h)
 +{
 +    static uint32_t *box;
 +    static size_t cap;
 +    char text[48];
 +    int sc = (int)(frame_h / 240u), len, i, x, y, bw, bh;
++    if (menu_ready(frame_w, frame_h)) {         /* one box at a time: the menu goes first */
++        gpu_present_overlay(s_menu_px, (uint32_t)s_menu_w, (uint32_t)s_menu_h, (uint32_t)s_menu_x, (uint32_t)s_menu_y);
++        return;
++    }
 +    if (!fps_overlay_on()) {
 +        gpu_present_overlay(NULL, 0, 0, 0, 0);
 +        return;
@@ -13941,7 +14194,7 @@ index 08bae4b..9753d7c 100644
 +        }
 +        f = s_shq[h % SHQ];
 +        InterlockedExchange(&s_shq_head, h + 1);
-+        overlay_box_for(f.h);
++        overlay_box_for(f.w, f.h);
 +        at = (uint64_t)(f.vbl * 1e6) + lead;
 +        if (at > now + 100000000ull || at <= now)
 +            at = 0;
@@ -13975,7 +14228,7 @@ index 08bae4b..9753d7c 100644
 +        gpu_present_shared_retire(s_shq[h++ % SHQ].tex);
 +    f = s_shq[h % SHQ];
 +    InterlockedExchange(&s_shq_head, h + 1);
-+    overlay_box_for(f.h);
++    overlay_box_for(f.w, f.h);
 +    s_pres_shown++;
 +    InterlockedIncrement(&s_tot_shown);
 +    if (!pacing_present_frame(NULL, f.tex, f.w, f.h, f.vbl, f.arr))
@@ -14046,7 +14299,7 @@ index 08bae4b..9753d7c 100644
  static DWORD WINAPI fb_thread(LPVOID unused)
  {
      HWND hwnd;
-@@ -274,18 +1250,56 @@ static DWORD WINAPI fb_thread(LPVOID unused)
+@@ -274,18 +1256,56 @@ static DWORD WINAPI fb_thread(LPVOID unused)
          wc.lpszClassName = "XboxRecompFramebuffer";
          RegisterClassA(&wc);
      }
@@ -14110,7 +14363,7 @@ index 08bae4b..9753d7c 100644
  
      memset(&bi, 0, sizeof(bi));
      bi.bmiHeader.biSize        = sizeof(bi.bmiHeader);
-@@ -299,6 +1313,11 @@ static DWORD WINAPI fb_thread(LPVOID unused)
+@@ -299,6 +1319,11 @@ static DWORD WINAPI fb_thread(LPVOID unused)
  
      fprintf(stderr, "  [FBWIN] framebuffer window open (%ux%u)\n",
              s_fb_width, s_fb_height);
@@ -14122,7 +14375,7 @@ index 08bae4b..9753d7c 100644
  
      while (InterlockedCompareExchange(&s_fb_running, 1, 1)) {
          MSG msg;
-@@ -306,7 +1325,58 @@ static DWORD WINAPI fb_thread(LPVOID unused)
+@@ -306,7 +1331,58 @@ static DWORD WINAPI fb_thread(LPVOID unused)
              TranslateMessage(&msg);
              DispatchMessageA(&msg);
          }
@@ -14182,7 +14435,7 @@ index 08bae4b..9753d7c 100644
              /* A finished frame, published by the flip. Copied into s_rgb so
               * the dump path and GDI see one consistent image even if the
               * next flip lands mid-blit. */
-@@ -314,19 +1384,28 @@ static DWORD WINAPI fb_thread(LPVOID unused)
+@@ -314,19 +1390,28 @@ static DWORD WINAPI fb_thread(LPVOID unused)
              if (s_present[idx])
                  memcpy(s_rgb, s_present[idx],
                         (size_t)s_fb_width * s_fb_height * 4);
@@ -14217,7 +14470,7 @@ index 08bae4b..9753d7c 100644
          {
              /* One dump a few seconds in, so the title has had time to render
               * something rather than catching the first blank frame.
-@@ -355,19 +1434,33 @@ static DWORD WINAPI fb_thread(LPVOID unused)
+@@ -355,19 +1440,33 @@ static DWORD WINAPI fb_thread(LPVOID unused)
              static LONG f0;
              DWORD now = GetTickCount();
              if (now - t0 >= 1000) {
@@ -14256,7 +14509,7 @@ index 08bae4b..9753d7c 100644
      ReleaseDC(hwnd, hdc);
      DestroyWindow(hwnd);
      free(s_rgb);
-@@ -390,11 +1483,4 @@ void xbox_FramebufferWindowStart(void)
+@@ -390,11 +1489,4 @@ void xbox_FramebufferWindowStart(void)
          InterlockedExchange(&s_fb_running, 0);
  }
  
