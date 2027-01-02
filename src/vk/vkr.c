@@ -3836,6 +3836,14 @@ static void shared_free(VkrContext *c)
     c->sh_stale = 0;
 }
 
+/* The window is about to free its textures: none of them is used again, also
+ * when it then fails to make new ones. Frames are read back until an import. */
+void vkr_shared_drop(VkrContext *c)
+{
+    vkDeviceWaitIdle(c->dev);
+    shared_free(c);
+}
+
 int vkr_shared_wanted(VkrContext *c, uint32_t *w, uint32_t *h, uint8_t luid[8])
 {
     if (!c->sh_ext || !c->luid_ok || (c->scale == 1.0f && c->scale_x == 1.0f))

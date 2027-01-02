@@ -3870,6 +3870,7 @@ static void be_flip(const Nv2aTarget *t)
         if (wanted && had) {
             had = 0;
             flips_out();
+            vkr_shared_drop(s_vk);
         }
         if (wanted
             && (nh = xbox_FramebufferSharedMake(sw, sh, handles, dluid)) >= 4) {

@@ -708,6 +708,7 @@ int vkr_msaa_ok(const VkrContext *c, int samples) { (void)c; return samples == 1
 float vkr_max_aniso(const VkrContext *c) { (void)c; return 1.0f; }
 
 /* Frame rates above 60 need textures shared with a D3D11 window (Windows). */
+void vkr_shared_drop(VkrContext *c) { (void)c; }
 int vkr_shared_wanted(VkrContext *c, uint32_t *w, uint32_t *h, uint8_t luid[8])
 {
     (void)c; (void)w; (void)h; (void)luid;

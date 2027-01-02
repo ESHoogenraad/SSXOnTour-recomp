@@ -170,6 +170,7 @@ const uint8_t *vkr_frame_pixels_full(VkrContext *c, int slot, uint32_t *w, uint3
 /* Frames shared with the window's D3D11 presenter (Windows): whether the
  * presenter's textures are wanted (again) for the full image's size w x h,
  * on the device with this LUID; their import; the texture a frame went to. */
+void vkr_shared_drop(VkrContext *c);
 int vkr_shared_wanted(VkrContext *c, uint32_t *w, uint32_t *h, uint8_t luid[8]);
 int vkr_shared_import(VkrContext *c, void *const handles[20], int n, uint32_t w, uint32_t h,
                       const uint8_t luid[8]);
