@@ -11,7 +11,8 @@ typedef struct {
     int on;
 } ModEntry;
 
-/* The mods in the file in their order, on and off ("#off name"), then the other folders by name (off). */
+/* The mods in the file in their order, on and off ("#off name"), then the other folders by name (off).
+ * -1 when the file is there but can't be read: show none, and don't save. */
 int mods_list_scan(const char *dir, ModEntry *mods, int max);
 
 /* Writes dir/load-order.txt with the mods in list order. 0 if dir is missing. */

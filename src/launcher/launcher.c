@@ -418,6 +418,8 @@ static void mods_scan(void)
     if (len < sizeof s_mods_dir && (len || find_near("mods", "load-order.txt", s_mods_dir, sizeof s_mods_dir)
                                     || find_near("mods", NULL, s_mods_dir, sizeof s_mods_dir)))
         s_nmods = mods_list_scan(s_mods_dir, s_mods, MODS_LIST_MAX);
+    if (s_nmods < 0)                    /* load-order.txt cannot be read: no list, and nothing to save */
+        s_nmods = 0;
 }
 
 static void mods_show(int selected)

@@ -91,6 +91,14 @@ int main(void)
     n = mods_list_scan(root, m, MODS_LIST_MAX);
     CHECK(n == 5 && m[1].on && m[4].on && !strcmp(m[4].name, "two words"));
 
+    /* a file that is there but can't be read is not an empty list */
+    snprintf(missing, sizeof missing, "%s/load-order.txt", root);
+    remove(missing);
+    CHECK(mods_list_scan(root, m, MODS_LIST_MAX) == 5 && !m[0].on);
+    dir("load-order.txt");
+    CHECK(mods_list_scan(root, m, MODS_LIST_MAX) == -1);
+    rmdir(missing);
+
     /* those that are off leave room for the ones that are on */
     {
         static char big[4096];

@@ -492,7 +492,7 @@ static void game_cwd(char *out, size_t n)
 /* ---- asset mods: mods/load-order.txt, read by the game (docs/MODS.md) ----- */
 
 static ModEntry s_mods[MODS_LIST_MAX];
-static int s_nmods;
+static int s_nmods, s_mods_changed;       /* changed: saved by Play, otherwise the file stays as it is */
 
 /* The folder the game reads: RECOMP_MODS_DIR (from the game's folder) or mods/. */
 static void mods_dir(char *out, size_t n)
@@ -511,13 +511,21 @@ static void mods_scan(void)
     char dir[PATH_MAX + 16];
     mods_dir(dir, sizeof dir);
     s_nmods = mods_list_scan(dir, s_mods, MODS_LIST_MAX);
+    if (s_nmods < 0) {
+        fprintf(stderr, "launcher: %s/load-order.txt cannot be read\n", dir);
+        s_nmods = 0;
+    }
+    s_mods_changed = 0;
 }
 
 static void mods_save(void)
 {
     char dir[PATH_MAX + 16];
+    if (!s_mods_changed)
+        return;
     mods_dir(dir, sizeof dir);
-    mods_list_save(dir, s_mods, s_nmods);
+    if (mods_list_save(dir, s_mods, s_nmods))
+        s_mods_changed = 0;
 }
 
 static void open_mods(void)
@@ -1359,16 +1367,20 @@ static int draw_form(int *want_play)
         y += 4;
     }
     for (i = 0; i < s_nmods; i++, y += 26) {
+        int was = s_mods[i].on;
         checkbox(L, y, WIN_W - 2 * L - 130, s_mods[i].label, &s_mods[i].on);
+        s_mods_changed |= s_mods[i].on != was;
         if (button(WIN_W - L - 122, y, 58, 22, "Up", 0, i > 0)) {
             ModEntry tmp = s_mods[i - 1];
             s_mods[i - 1] = s_mods[i];
             s_mods[i] = tmp;
+            s_mods_changed = 1;
         }
         if (button(WIN_W - L - 58, y, 58, 22, "Down", 0, i + 1 < s_nmods)) {
             ModEntry tmp = s_mods[i + 1];
             s_mods[i + 1] = s_mods[i];
             s_mods[i] = tmp;
+            s_mods_changed = 1;
         }
     }
     y += 4;

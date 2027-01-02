@@ -1,6 +1,7 @@
 /* The launcher's asset mod list (mods_list.h). */
 #include "mods_list.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -76,36 +77,65 @@ static int by_name(const void *a, const void *b)
     return strcasecmp(((const ModEntry *)a)->name, ((const ModEntry *)b)->name);
 }
 
+/* load-order.txt as one string: "" without the file, NULL when it is there
+ * but can't be read. */
+static char *read_file(const char *dir)
+{
+    char path[1200], *text = NULL, *more;
+    size_t n = 0, got, cap = 0;
+    FILE *f;
+    int ok;
+    snprintf(path, sizeof path, "%s/load-order.txt", dir);
+    errno = 0;
+    if (!(f = fopen(path, "r")))
+        return errno == ENOENT || errno == ENOTDIR ? (char *)calloc(1, 1) : NULL;
+    do {
+        if (!(more = (char *)realloc(text, (cap += 4096) + 1))) {
+            fclose(f);
+            free(text);
+            return NULL;
+        }
+        text = more;
+        n += got = fread(text + n, 1, cap - n, f);
+    } while (got && n == cap);
+    ok = !ferror(f);
+    fclose(f);
+    text[n] = 0;
+    if (!ok) {
+        free(text);
+        return NULL;
+    }
+    return text;
+}
+
 /* The lines of load-order.txt; only_on: without those that are off. A mod
  * with both kinds of line is on, as in the game, and the ones that are off
  * (rest: how many are still to come that are on) never take the last places. */
-static int read_order(const char *dir, ModEntry *mods, int max, int only_on, const ModEntry *on, int non)
+static int read_order(const char *dir, const char *text, ModEntry *mods, int max, int only_on, const ModEntry *on, int non)
 {
-    char path[1200], line[256];
-    FILE *f;
+    char line[256];
     int n = 0, rest = non, i, was;
-    snprintf(path, sizeof path, "%s/load-order.txt", dir);
-    if ((f = fopen(path, "r"))) {
-        while (fgets(line, sizeof line, f)) {
-            char *s = line, *e;
-            while (*s == ' ' || *s == '\t')
-                s++;
-            e = s + strlen(s);
-            while (e > s && (e[-1] == '\n' || e[-1] == '\r' || e[-1] == ' ' || e[-1] == '\t'))
-                *--e = 0;
-            if (!strncmp(s, OFF, sizeof OFF - 1)) {
-                s += sizeof OFF - 1;
-                for (i = 0; i < non && !SAME_NAME(on[i].name, s); i++)
-                    ;
-                if (!only_on && i == non)
-                    n = add(dir, s, 0, mods, n, max - rest);
-            } else if (*s != '#') {
-                was = n;
-                n = add(dir, s, 1, mods, n, max);
-                rest -= n > was;
-            }
+    while (*text) {
+        size_t len = strcspn(text, "\n");
+        char *s = line, *e;
+        snprintf(line, sizeof line, "%.*s", len < sizeof line ? (int)len : (int)sizeof line - 1, text);
+        text += len + (text[len] == '\n');
+        while (*s == ' ' || *s == '\t')
+            s++;
+        e = s + strlen(s);
+        while (e > s && (e[-1] == '\r' || e[-1] == ' ' || e[-1] == '\t'))
+            *--e = 0;
+        if (!strncmp(s, OFF, sizeof OFF - 1)) {
+            s += sizeof OFF - 1;
+            for (i = 0; i < non && !SAME_NAME(on[i].name, s); i++)
+                ;
+            if (!only_on && i == non)
+                n = add(dir, s, 0, mods, n, max - rest);
+        } else if (*s != '#') {
+            was = n;
+            n = add(dir, s, 1, mods, n, max);
+            rest -= n > was;
         }
-        fclose(f);
     }
     return n;
 }
@@ -113,12 +143,17 @@ static int read_order(const char *dir, ModEntry *mods, int max, int only_on, con
 int mods_list_scan(const char *dir, ModEntry *mods, int max)
 {
     ModEntry *on = (ModEntry *)malloc((size_t)max * sizeof *on);
+    char *text = read_file(dir);
     int n, unlisted;
-    if (!on)
-        return 0;
-    n = read_order(dir, on, max, 1, NULL, 0);
-    n = read_order(dir, mods, max, 0, on, n);
+    if (!on || !text) {
+        free(on);
+        free(text);
+        return -1;
+    }
+    n = read_order(dir, text, on, max, 1, NULL, 0);
+    n = read_order(dir, text, mods, max, 0, on, n);
     free(on);
+    free(text);
     unlisted = n;
 #ifdef _WIN32
     {

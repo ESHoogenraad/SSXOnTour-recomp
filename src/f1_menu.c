@@ -242,6 +242,8 @@ static DWORD WINAPI menu_thread(LPVOID unused)
             xbox_InputSetBlocked(1);
             s_frozen = ssx3_InGame() && !ssx3_InGameMenuUp();
             s_nmods = mods_list_scan(xbox_mods_dir(), s_mods, MODS_LIST_MAX);
+            if (s_nmods < 0)                    /* load-order.txt cannot be read: nothing to save either */
+                s_nmods = 0;
             if (s_sel >= SETTINGS + s_nmods)
                 s_sel = 0;
             show();
