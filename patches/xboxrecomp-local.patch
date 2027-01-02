@@ -13179,7 +13179,7 @@ index 0000000..6c6c8d7
 +    return 1;
 +}
 diff --git i/src/video/fb_present.c w/src/video/fb_present.c
-index 08bae4b..5708858 100644
+index 08bae4b..bf7e0db 100644
 --- i/src/video/fb_present.c
 +++ w/src/video/fb_present.c
 @@ -15,12 +15,17 @@
@@ -13741,7 +13741,7 @@ index 08bae4b..5708858 100644
              line[x * 3 + 0] = (uint8_t)(src[x] & 0xFF);
              line[x * 3 + 1] = (uint8_t)((src[x] >> 8) & 0xFF);
              line[x * 3 + 2] = (uint8_t)((src[x] >> 16) & 0xFF);
-@@ -250,12 +689,555 @@ int xbox_FramebufferDumpBmp(const char *path)
+@@ -250,12 +689,565 @@ int xbox_FramebufferDumpBmp(const char *path)
          fwrite(line, 1, row, f);
      }
      free(line);
@@ -13955,7 +13955,7 @@ index 08bae4b..5708858 100644
 +/* Present one frame paced -- CPU pixels px, or shared texture tex (px
 + * NULL) -- w x h, whose vblank was vbl (ms) and which was published at
 + * arr_ns; 0 when nothing was shown. */
-+static int pacing_present_frame(const uint32_t *px, int tex, uint32_t w, uint32_t h, double vbl,
++static int pacing_present_frame(const uint32_t *px, int tex, long gen, uint32_t w, uint32_t h, double vbl,
 +                                uint64_t arr_ns)
 +{
 +    pc_aim aim;
@@ -13981,7 +13981,7 @@ index 08bae4b..5708858 100644
 +            aim.at_ns = 0;
 +    }
 +    r = px ? gpu_present_frame_at(px, w, h, 1, aim.at_ns)
-+           : gpu_present_shared_at(tex, w, h, 1, aim.at_ns);
++           : gpu_present_shared_at(tex, gen, w, h, 1, aim.at_ns) > 0;
 +    {
 +        uint64_t t = gpu_present_now_ns();
 +        if (s_p_prev && t > s_p_prev && (double)(t - s_p_prev) / 1e6 > 25.0
@@ -14041,14 +14041,14 @@ index 08bae4b..5708858 100644
 +static int pacing_present(LONG k)
 +{
 +    gpu_present_overlay(NULL, 0, 0, 0, 0);       /* drawn into the pixels instead */
-+    return pacing_present_frame(s_hi[k], -1, s_hi_w[k], s_hi_h[k], s_hi_vbl[k], s_hi_arr[k]);
++    return pacing_present_frame(s_hi[k], -1, 0, s_hi_w[k], s_hi_h[k], s_hi_vbl[k], s_hi_arr[k]);
 +}
 +
 +/* Frames published as shared textures (the renderer copied them on the GPU,
 + * gpu_present.c): a queue the window thread empties, showing the newest
 + * and handing the others back. */
-+typedef struct { int tex; uint32_t w, h; double vbl; uint64_t arr; } ShFrame;
-+#define SHQ 32       /* frame rates above 60 publish several per tick */
++typedef struct { int tex; long gen; uint32_t w, h; double vbl; uint64_t arr; } ShFrame;
++#define SHQ 64       /* frame rates above 60 publish several per tick; room for those of old textures too */
 +static ShFrame       s_shq[SHQ];
 +static volatile LONG s_shq_head, s_shq_tail, s_sh_tick;
 +static volatile LONG s_sh_used;   /* 1 once a frame was published: s_sh_tick means something
@@ -14058,7 +14058,7 @@ index 08bae4b..5708858 100644
 +{
 +    LONG t = s_shq_tail;
 +    ShFrame *f = &s_shq[t % SHQ];
-+    f->tex = tex; f->w = w; f->h = h; f->vbl = vblank_ms;
++    f->tex = tex; f->gen = gpu_present_shared_gen(); f->w = w; f->h = h; f->vbl = vblank_ms;
 +    f->arr = gpu_present_now_ns();
 +    InterlockedExchange(&s_shq_tail, t + 1);
 +    InterlockedExchange(&s_sh_tick, (LONG)GetTickCount());
@@ -14088,9 +14088,9 @@ index 08bae4b..5708858 100644
 +{
 +    if (!gpu_present_active())
 +        return 0;
-+    /* Frames queued for the old textures are not shown (their indices name
-+     * the new ones, which no frame has been copied into yet). */
-+    InterlockedExchange(&s_shq_head, InterlockedCompareExchange(&s_shq_tail, 0, 0));
++    /* Frames queued for the old textures are not shown: the window thread
++     * passes over them (ShFrame.gen). The renderer has published all it has
++     * before it asks for new ones. */
 +    return gpu_present_shared_make(w, h, handles, luid);
 +}
 +
@@ -14157,10 +14157,17 @@ index 08bae4b..5708858 100644
 +    return on;
 +}
 +
++/* Hand frame n of the queue back without showing it. */
++static void shq_retire(LONG n)
++{
++    gpu_present_shared_retire(s_shq[n % SHQ].tex, s_shq[n % SHQ].gen);
++}
++
 +static int shared_present_pending(void)
 +{
 +    LONG h = s_shq_head, t = InterlockedCompareExchange(&s_shq_tail, 0, 0);
 +    ShFrame f;
++    int r;
 +    if (h == t)
 +        return 0;
 +    if (hf_on()) {
@@ -14179,14 +14186,14 @@ index 08bae4b..5708858 100644
 +        while (h != t) {
 +            LONG n = h + 1;
 +            if (s_shq[h % SHQ].vbl < 0.0) {                   /* released, not to be shown */
-+                gpu_present_shared_retire(s_shq[h++ % SHQ].tex);
++                shq_retire(h++);
 +                continue;
 +            }
 +            while (n != t && s_shq[n % SHQ].vbl < 0.0)        /* its successor: the next image */
 +                n++;
 +            if (n == t || (uint64_t)(s_shq[n % SHQ].vbl * 1e6) + lead > now)
 +                break;
-+            gpu_present_shared_retire(s_shq[h++ % SHQ].tex);  /* its successor is due: skip it */
++            shq_retire(h++);  /* its successor is due: skip it */
 +        }
 +        if (h == t) {
 +            InterlockedExchange(&s_shq_head, h);
@@ -14198,13 +14205,16 @@ index 08bae4b..5708858 100644
 +        at = (uint64_t)(f.vbl * 1e6) + lead;
 +        if (at > now + 100000000ull || at <= now)
 +            at = 0;
-+        if (gpu_present_shared_at(f.tex, f.w, f.h, 1, at)) {
++        r = gpu_present_shared_at(f.tex, f.gen, f.w, f.h, 1, at);
++        if (r > 0) {
 +            s_pres_shown++;
 +            InterlockedIncrement(&s_tot_shown);
 +        } else {
-+            /* Not shown (size changed, hand-over timed out): hand it back
-+             * anyway, or the renderer waits on it next time round. */
-+            gpu_present_shared_retire(f.tex);
++            /* Never taken (the hand-over timed out): hand it back anyway, or
++             * the renderer waits on it next time round. One that was taken has
++             * been handed back, and can be the next frame's by now. */
++            if (r < 0)
++                gpu_present_shared_retire(f.tex, f.gen);
 +            Sleep(1);
 +        }
 +        s_pres_loops++;
@@ -14225,13 +14235,13 @@ index 08bae4b..5708858 100644
 +           && (t - h > 2 || s_pstrat < 0
 +               || pc_pacer_skip(&s_pacer, (uint64_t)(s_shq[(h + 1) % SHQ].vbl * 1e6),
 +                                gpu_present_now_ns())))
-+        gpu_present_shared_retire(s_shq[h++ % SHQ].tex);
++        shq_retire(h++);
 +    f = s_shq[h % SHQ];
 +    InterlockedExchange(&s_shq_head, h + 1);
 +    overlay_box_for(f.w, f.h);
 +    s_pres_shown++;
 +    InterlockedIncrement(&s_tot_shown);
-+    if (!pacing_present_frame(NULL, f.tex, f.w, f.h, f.vbl, f.arr))
++    if (!pacing_present_frame(NULL, f.tex, f.gen, f.w, f.h, f.vbl, f.arr))
 +        Sleep(1);
 +    s_pres_loops++;
 +    InterlockedIncrement(&s_tot_loops);
@@ -14299,7 +14309,7 @@ index 08bae4b..5708858 100644
  static DWORD WINAPI fb_thread(LPVOID unused)
  {
      HWND hwnd;
-@@ -274,18 +1256,56 @@ static DWORD WINAPI fb_thread(LPVOID unused)
+@@ -274,18 +1266,56 @@ static DWORD WINAPI fb_thread(LPVOID unused)
          wc.lpszClassName = "XboxRecompFramebuffer";
          RegisterClassA(&wc);
      }
@@ -14363,7 +14373,7 @@ index 08bae4b..5708858 100644
  
      memset(&bi, 0, sizeof(bi));
      bi.bmiHeader.biSize        = sizeof(bi.bmiHeader);
-@@ -299,6 +1319,11 @@ static DWORD WINAPI fb_thread(LPVOID unused)
+@@ -299,6 +1329,11 @@ static DWORD WINAPI fb_thread(LPVOID unused)
  
      fprintf(stderr, "  [FBWIN] framebuffer window open (%ux%u)\n",
              s_fb_width, s_fb_height);
@@ -14375,7 +14385,7 @@ index 08bae4b..5708858 100644
  
      while (InterlockedCompareExchange(&s_fb_running, 1, 1)) {
          MSG msg;
-@@ -306,7 +1331,58 @@ static DWORD WINAPI fb_thread(LPVOID unused)
+@@ -306,7 +1341,58 @@ static DWORD WINAPI fb_thread(LPVOID unused)
              TranslateMessage(&msg);
              DispatchMessageA(&msg);
          }
@@ -14435,7 +14445,7 @@ index 08bae4b..5708858 100644
              /* A finished frame, published by the flip. Copied into s_rgb so
               * the dump path and GDI see one consistent image even if the
               * next flip lands mid-blit. */
-@@ -314,19 +1390,28 @@ static DWORD WINAPI fb_thread(LPVOID unused)
+@@ -314,19 +1400,28 @@ static DWORD WINAPI fb_thread(LPVOID unused)
              if (s_present[idx])
                  memcpy(s_rgb, s_present[idx],
                         (size_t)s_fb_width * s_fb_height * 4);
@@ -14470,7 +14480,7 @@ index 08bae4b..5708858 100644
          {
              /* One dump a few seconds in, so the title has had time to render
               * something rather than catching the first blank frame.
-@@ -355,19 +1440,33 @@ static DWORD WINAPI fb_thread(LPVOID unused)
+@@ -355,19 +1450,33 @@ static DWORD WINAPI fb_thread(LPVOID unused)
              static LONG f0;
              DWORD now = GetTickCount();
              if (now - t0 >= 1000) {
@@ -14509,7 +14519,7 @@ index 08bae4b..5708858 100644
      ReleaseDC(hwnd, hdc);
      DestroyWindow(hwnd);
      free(s_rgb);
-@@ -390,11 +1489,4 @@ void xbox_FramebufferWindowStart(void)
+@@ -390,11 +1499,4 @@ void xbox_FramebufferWindowStart(void)
          InterlockedExchange(&s_fb_running, 0);
  }
  
@@ -15431,10 +15441,10 @@ index 0000000..949d35b
 +}
 diff --git i/src/video/gpu_present.c w/src/video/gpu_present.c
 new file mode 100644
-index 0000000..0d4f84d
+index 0000000..0dc1393
 --- /dev/null
 +++ w/src/video/gpu_present.c
-@@ -0,0 +1,792 @@
+@@ -0,0 +1,804 @@
 +/*
 + * D3D11 presentation for the framebuffer window (ROADMAP Phase 2.1).
 + *
@@ -16061,7 +16071,15 @@ index 0000000..0d4f84d
 +    return i >= 0 && i < s_sh_n && InterlockedCompareExchange(&s_sh_free[i], 0, 1) == 1;
 +}
 +static uint32_t                  s_sh_w, s_sh_h;
++static volatile LONG             s_sh_gen;       /* which textures: +1 each time they are made */
 +static SRWLOCK                   s_sh_lock = SRWLOCK_INIT;
++
++/* The textures made last. A frame is queued with this; it says later whether
++ * its index still names the same texture. */
++long gpu_present_shared_gen(void)
++{
++    return InterlockedCompareExchange(&s_sh_gen, 0, 0);
++}
 +
 +static void shared_free(void)
 +{
@@ -16096,6 +16114,7 @@ index 0000000..0d4f84d
 +    IDXGIDevice_Release(dd);
 +    AcquireSRWLockExclusive(&s_sh_lock);
 +    shared_free();
++    InterlockedIncrement(&s_sh_gen);
 +    ZeroMemory(&td, sizeof td);
 +    td.Width = w; td.Height = h; td.MipLevels = 1; td.ArraySize = 1;
 +    td.Format = DXGI_FORMAT_B8G8R8A8_UNORM; td.SampleDesc.Count = 1;
@@ -16138,12 +16157,14 @@ index 0000000..0d4f84d
 +}
 +
 +/* Present shared frame i (w x h), the title's gamma ramp applied when gamma,
-+ * at at_ns (0 = at once). 0: not shown (the hand-over timed out, occluded). */
-+int gpu_present_shared_at(int i, uint32_t w, uint32_t h, int gamma, uint64_t at_ns)
++ * at at_ns (0 = at once). 1: shown. 0: not shown (occluded, a failed resize or
++ * Present), but the renderer has the texture back. -1: never taken (the
++ * hand-over timed out, or the texture is another one by now). */
++int gpu_present_shared_at(int i, long gen, uint32_t w, uint32_t h, int gamma, uint64_t at_ns)
 +{
 +    int ok = 0;
 +    if (i < 0 || i >= SH_N)
-+        return 0;
++        return -1;
 +    if (gamma && s_ps_gamma) {
 +        extern unsigned xbox_FramebufferGammaSerial(void);
 +        extern unsigned xbox_FramebufferGammaTexels(uint32_t *out256);
@@ -16156,12 +16177,12 @@ index 0000000..0d4f84d
 +    AcquireSRWLockShared(&s_sh_lock);
 +    {
 +        uint64_t k0 = gpu_present_now_ns();
-+        int got = s_sh_km[i] && w == s_sh_w && h == s_sh_h
++        int got = s_sh_km[i] && gen == s_sh_gen && w == s_sh_w && h == s_sh_h
 +                  && IDXGIKeyedMutex_AcquireSync(s_sh_km[i], 1, 100) == S_OK;
 +        s_step_ms[4] = (double)(gpu_present_now_ns() - k0) / 1e6;
 +        if (!got) {
 +            ReleaseSRWLockShared(&s_sh_lock);
-+            return 0;
++            return -1;
 +        }
 +    }
 +    {
@@ -16175,13 +16196,14 @@ index 0000000..0d4f84d
 +    return ok;
 +}
 +
-+/* A published frame the presenter will not show: hand it back. */
-+void gpu_present_shared_retire(int i)
++/* A published frame the presenter will not show: hand it back, if it is still
++ * one of the textures it was queued for. */
++void gpu_present_shared_retire(int i, long gen)
 +{
 +    if (i < 0 || i >= SH_N)
 +        return;
 +    AcquireSRWLockShared(&s_sh_lock);
-+    if (s_sh_km[i] && IDXGIKeyedMutex_AcquireSync(s_sh_km[i], 1, 100) == S_OK) {
++    if (s_sh_km[i] && gen == s_sh_gen && IDXGIKeyedMutex_AcquireSync(s_sh_km[i], 1, 100) == S_OK) {
 +        IDXGIKeyedMutex_ReleaseSync(s_sh_km[i], 0);
 +        InterlockedExchange(&s_sh_free[i], 1);
 +    }
@@ -16229,10 +16251,10 @@ index 0000000..0d4f84d
 +#endif
 diff --git i/src/video/gpu_present.h w/src/video/gpu_present.h
 new file mode 100644
-index 0000000..53b3d59
+index 0000000..5d999e2
 --- /dev/null
 +++ w/src/video/gpu_present.h
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,36 @@
 +/* D3D11 presentation for the framebuffer window (see gpu_present.c). */
 +#ifndef XBOX_GPU_PRESENT_H
 +#define XBOX_GPU_PRESENT_H
@@ -16263,8 +16285,9 @@ index 0000000..53b3d59
 + * rates above 60, 0 when it did not work. */
 +int  gpu_present_shared_claim(int i);
 +int  gpu_present_shared_make(uint32_t w, uint32_t h, void *handles[20], uint8_t luid[8]);
-+int  gpu_present_shared_at(int i, uint32_t w, uint32_t h, int gamma, uint64_t at_ns);
-+void gpu_present_shared_retire(int i);
++long gpu_present_shared_gen(void);
++int  gpu_present_shared_at(int i, long gen, uint32_t w, uint32_t h, int gamma, uint64_t at_ns);
++void gpu_present_shared_retire(int i, long gen);
 +void gpu_present_overlay(const uint32_t *px, uint32_t w, uint32_t h, uint32_t x, uint32_t y);
 +#endif
 +#endif

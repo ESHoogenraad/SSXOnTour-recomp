@@ -190,6 +190,8 @@ struct VkrContext {
     int sh_off;                     /* this submit must not use them (vkr_read_back) */
     int sh_dead;                    /* presenter stopped releasing them: readback for good */
     int sh_timeouts;                /* keyed-mutex timeouts in a row */
+    int sh_stale;                   /* a submit into them was dropped, with textures claimed: to be made anew */
+    int color_new;                  /* the target has not been in a submit yet */
     int want_full;                  /* read the full image back as well (recording, tests) */
     VkInstance inst;
     VkPhysicalDevice phys;
@@ -245,7 +247,7 @@ struct VkrContext {
     int warm_threads, warm_n;
     double warm_t0;
     VkPipelineCache pcache;             /* kept on disk (pcache_load) */
-    volatile int pcache_new;            /* pipelines since it was saved */
+    volatile int pcache_new;            /* pipelines since it was saved: flag_swap, flag_get */
     struct SamplerEntry { uint32_t key; VkSampler s; } samplers[16];
     int nsamplers;
 
@@ -386,6 +388,25 @@ struct VkrContext {
 static VkImageAspectFlags ds_aspect(const VkrContext *c)
 {
     return VK_IMAGE_ASPECT_DEPTH_BIT | (c->has_stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0);
+}
+
+/* A flag that several threads set and one clears. */
+static int flag_swap(volatile int *f, int v)
+{
+#ifdef _WIN32
+    return (int)InterlockedExchange((volatile LONG *)f, v);
+#else
+    return __atomic_exchange_n(f, v, __ATOMIC_ACQ_REL);
+#endif
+}
+
+static int flag_get(volatile int *f)
+{
+#ifdef _WIN32
+    return (int)InterlockedCompareExchange((volatile LONG *)f, 0, 0);
+#else
+    return __atomic_load_n(f, __ATOMIC_ACQUIRE);
+#endif
 }
 
 static void use_frame(VkrContext *c, int i)
@@ -1040,7 +1061,8 @@ static VkPipeline create_pipeline(VkrContext *c, const uint32_t *key)
                 key[0], key[1], key[2], key[3], key[4], key[5], key[6], key[7],
                 key[8], key[8 + 35] & 255u);
     }
-    c->pcache_new = 1;
+    if (c->pcache)
+        flag_swap(&c->pcache_new, 1);
     return pipe;
 }
 
@@ -1108,11 +1130,14 @@ static void pcache_save(VkrContext *c)
     uint8_t *d = NULL;
     FILE *f;
     int ok = 0;
-    c->pcache_new = 0;
+    static int failed;                  /* times in a row: not for ever in a folder that can't be written */
+    flag_swap(&c->pcache_new, 0);
     if (!c->pcache || !pcache_path(path, sizeof path)
         || vkGetPipelineCacheData(c->dev, c->pcache, &n, NULL) != VK_SUCCESS || !n || n > PCACHE_MAX
         || !(d = (uint8_t *)malloc(n)) || vkGetPipelineCacheData(c->dev, c->pcache, &n, d) != VK_SUCCESS) {
         free(d);
+        if (c->pcache && failed++ < 3)
+            flag_swap(&c->pcache_new, 1);       /* another thread added to it meanwhile, perhaps: again later */
         return;
     }
     h.size = n; h.hash = pcache_hash(d, n);
@@ -1128,6 +1153,10 @@ static void pcache_save(VkrContext *c)
         if (!ok) remove(tmp);
     }
     free(d);
+    if (ok)
+        failed = 0;
+    else if (failed++ < 3)
+        flag_swap(&c->pcache_new, 1);
 }
 
 /* Compiles specialized pipelines in the background: one took ~90 ms on
@@ -1140,7 +1169,7 @@ static void *pipe_worker(void *arg)
         struct PipeEntry *e;
         VkPipeline p;
         while (!c->pj_head && !c->pj_quit) {
-            if (!c->pcache_new || !c->pcache)
+            if (!flag_get(&c->pcache_new) || !c->pcache)
                 pthread_cond_wait(&c->pj_cond, &c->pj_lock);
             else if (!vkr_cond_wait_ms(&c->pj_cond, &c->pj_lock, 3000) && !c->pj_head && !c->warm_threads) {
                 pthread_mutex_unlock(&c->pj_lock);
@@ -2026,7 +2055,7 @@ void vkr_destroy(VkrContext *c)
     shared_free(c);
     tex_free_all(c);
     free_pipes(c);
-    if (c->pcache_new)
+    if (flag_get(&c->pcache_new))
         pcache_save(c);
     vkDestroyPipelineCache(c->dev, c->pcache, NULL);
     free_samplers(c);
@@ -2085,6 +2114,7 @@ static int flush_wait(VkrContext *c)
     si.commandBufferCount = 1; si.pCommandBuffers = &c->cmd;
     CK(vkQueueSubmit(c->queue, 1, &si, c->fence));
     CK(vkWaitForFences(c->dev, 1, &c->fence, VK_TRUE, UINT64_MAX));
+    c->color_new = 0;
     c->buf_used = 0;
     c->upload_serial++;
     return 1;
@@ -2179,6 +2209,7 @@ static int make_target(VkrContext *c, uint32_t w, uint32_t h, float zmax)
         fprintf(stderr, "[VKR] internal resolution %ux%u (x%.2f/x%.2f of %ux%u)%s\n", c->sw, c->sh,
                 c->scale_x, c->scale, w, h, c->squeeze2d != 1.0f ? ", widescreen" : "");
     c->recording = c->in_pass = c->color_valid = 0;
+    c->color_new = 1;
     return 1;
 }
 
@@ -3802,6 +3833,7 @@ static void shared_free(VkrContext *c)
     }
     c->sh_n = 0;
     c->sh_w = c->sh_h = 0;
+    c->sh_stale = 0;
 }
 
 int vkr_shared_wanted(VkrContext *c, uint32_t *w, uint32_t *h, uint8_t luid[8])
@@ -3811,7 +3843,7 @@ int vkr_shared_wanted(VkrContext *c, uint32_t *w, uint32_t *h, uint8_t luid[8])
     vkr_offscreen_done(c);                  /* the main target's size, not a shadow map's */
     *w = c->sw; *h = c->sh;
     memcpy(luid, c->luid, 8);
-    return c->sh_n == 0 || c->sh_w != c->sw || c->sh_h != c->sh;
+    return c->sh_n == 0 || c->sh_stale || c->sh_w != c->sw || c->sh_h != c->sh;
 }
 
 /* Import the presenter's textures (NT handles of D3D11 textures with a keyed
@@ -3922,6 +3954,7 @@ int vkr_frame_shared_extra(VkrContext *c, int slot, int k)
 }
 
 static int shared_copy_to(VkrContext *c, VkImage src);
+int vkr_test_drop;                      /* tests: the n-th submit from now times out */
 
 /* Copy src (TRANSFER_SRC_OPTIMAL, sw x sh) into the next shared texture.
  * 1 when done; the submit then takes the texture's keyed mutex. */
@@ -3951,7 +3984,7 @@ static int shared_copy_to(VkrContext *c, VkImage src)
     VkImageMemoryBarrier2 b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
     VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     int t = c->sh_next;
-    if (!c->sh_n || c->sh_off || c->sh_dead || c->sh_w != c->sw || c->sh_h != c->sh)
+    if (!c->sh_n || c->sh_off || c->sh_dead || c->sh_stale || c->sh_w != c->sw || c->sh_h != c->sh)
         return -1;
     if (c->sh_claim) {
         /* Only a texture the presenter has handed back (it may still hold
@@ -3994,15 +4027,43 @@ static int shared_copy_to(VkrContext *c, VkImage src)
 
 static int flip_submit(VkrContext *c);
 
+/* A frame whose commands were not submitted. What they would have put into
+ * images is not there, and neither are the images' layouts: textures, offscreen
+ * targets and copies of the screen that they filled would have been found
+ * again without their content. All of them go; the next frame makes its own.
+ * The shared textures claimed for it are not handed back (their mutex can be
+ * in either state): the window makes new ones, and frames are read back until then. */
+static void frame_dropped(VkrContext *c, int slot)
+{
+    int i;
+    c->recording = c->in_pass = 0;
+    c->fr[slot].qreset = 0;
+    if (c->sh_claim && (c->fr[slot].sh_tex >= 0 || c->fr[slot].sh_xn > 0))
+        c->sh_stale = 1;
+    c->fr[slot].sh_tex = -1;
+    c->fr[slot].sh_xn = 0;
+    cap_drop(c);
+    if (c->x_ret >= 0)                  /* an image between frames: it uploads nothing */
+        return;
+    vkDeviceWaitIdle(c->dev);
+    tex_free_all(c);
+    for (i = 0; i < c->noff; i++)
+        off_free(c, &c->off[i]);
+    c->noff = 0;
+    while (c->nscreen)
+        screen_free(c, &c->screen[--c->nscreen]);
+    if (c->color_new)
+        c->color_valid = 0;
+    use_frame(c, slot);                 /* its own upload buffer, from the start */
+    c->buf_used = 0;
+    c->upload_serial++;
+}
+
 int vkr_flip_submit(VkrContext *c)
 {
     int slot = flip_submit(c);
     if (c->x_ret >= 0) {
         /* that was an image in a slot of its own: back to the frames' */
-        if (slot < 0 && c->recording) {
-            c->in_pass = 0;
-            c->recording = 0;
-        }
         use_frame(c, c->x_ret);
         c->x_ret = -1;
     }
@@ -4116,7 +4177,7 @@ static int flip_submit(VkrContext *c)
             VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
             VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
     prof_mark(c, NULL, 0, -1);
-    CK_FRAME(vkEndCommandBuffer(c->cmd), return -1);
+    CK_FRAME(vkEndCommandBuffer(c->cmd), frame_dropped(c, slot); return -1);
     c->recording = 0;
     si.commandBufferCount = 1; si.pCommandBuffers = &c->cmd;
 #ifdef _WIN32
@@ -4140,7 +4201,7 @@ static int flip_submit(VkrContext *c)
 #endif
     c->fr[slot].submit_ms = vkr_now_ms();
     {
-        VkResult r = vkQueueSubmit(c->queue, 1, &si, c->fence);
+        VkResult r = vkr_test_drop > 0 && !--vkr_test_drop ? VK_TIMEOUT : vkQueueSubmit(c->queue, 1, &si, c->fence);
         /* VK_TIMEOUT: the shared texture's keyed mutex was not released in
          * 100 ms. Once now and then at start-up (that frame is dropped);
          * every time after the presenter lost its device (a driver reset):
@@ -4152,6 +4213,8 @@ static int flip_submit(VkrContext *c)
         }
         if (r == VK_SUCCESS)
             c->sh_timeouts = 0;
+        if (r != VK_SUCCESS)
+            frame_dropped(c, slot);
         if (r == VK_TIMEOUT)                /* not an error: closing the window does it every time */
             return -1;
         if (r != VK_SUCCESS) {
@@ -4159,6 +4222,7 @@ static int flip_submit(VkrContext *c)
             if (n++ % 600 == 0) vk_failed("vkQueueSubmit", r, __FILE__, __LINE__);
             return -1;
         }
+        c->color_new = 0;
     }
     if (c->cap_state == 1) {
         /* The captured frame is whole: its images run it again. */
@@ -4257,7 +4321,7 @@ int vkr_read_back(VkrContext *c, uint8_t *out)
  * native resolution, not after the presenter stopped handing them back). */
 int vkr_shared_active(const VkrContext *c)
 {
-    return c && c->sh_n && !c->sh_dead && c->sh_w == c->sw && c->sh_h == c->sh
+    return c && c->sh_n && !c->sh_dead && !c->sh_stale && c->sh_w == c->sw && c->sh_h == c->sh
            && !(c->scale == 1.0f && c->scale_x == 1.0f);
 }
 

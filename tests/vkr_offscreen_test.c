@@ -181,6 +181,45 @@ static void reused_address(VkrContext *c)
     CHECK(vkr_offscreen_tex(c, MAP, 256, 256, A8R8G8B8) != vkr_offscreen_tex(c, MAP, 128, 128, A8R8G8B8), 0);
 }
 
+/* A submit that times out: what its frame put into images is not there, so
+ * none of it is found again, and the next frame is whole. */
+static void dropped_submit(VkrContext *c)
+{
+    extern int vkr_test_drop;
+    enum { MAP = 0x82400000 };
+    static const float black[4] = {0, 0, 0, 1};
+    static uint8_t px[640 * 480 * 4];
+    static uint32_t blue[64 * 64];
+    int i, slot;
+    for (i = 0; i < 64 * 64; i++)
+        blue[i] = 0xFF0000FFu;
+    for (i = 0; i < 10; i++) {
+        uint64_t key = 0xD0000u + (uint64_t)i;
+        uint32_t gen = vkr_tex_generation(c);
+        VkrTex *t;
+        vkr_test_drop = i & 1 ? 0 : 1;                              /* every other submit */
+        vkr_set_scissor(c, 0, 0, 640, 480);
+        vkr_clear(c, black, 1, 1.0f);
+        CHECK(draw_into(c, MAP, 128), i);
+        CHECK((t = vkr_tex_create(c, key, 64, 64, blue)) != NULL, i);
+        CHECK(quad(c, t, 0, 0, 640, 480, 1, 1, 1), i);
+        slot = vkr_flip_submit(c);
+        if (!(i & 1)) {
+            CHECK(slot < 0, i);
+            CHECK(vkr_tex_find(c, key) == NULL && vkr_tex_generation(c) != gen, i);
+            CHECK(vkr_offscreen_tex(c, MAP, 128, 128, A8R8G8B8) == NULL, i);
+            continue;
+        }
+        CHECK(slot >= 0 && vkr_frame_pixels(c, slot), i);
+        if (slot >= 0) {
+            memcpy(px, vkr_frame_pixels(c, slot), sizeof px);
+            CHECK(px[(240 * 640 + 320) * 4] > 250 && px[(240 * 640 + 320) * 4 + 2] < 5, i);
+            vkr_frame_release(c, slot);
+        }
+        CHECK(vkr_tex_find(c, key) != NULL, i);
+    }
+}
+
 int main(void)
 {
     enum { KEPT = 0x82000000, SHOWN = 0x82100000 };
@@ -206,6 +245,7 @@ int main(void)
     sample_screen(c);
     colour_correction(c);
     soft_shadow(c);
+    dropped_submit(c);
     vkr_destroy(c);
     if (!fails)
         printf("vkr_offscreen: all checks passed\n");

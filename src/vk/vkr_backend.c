@@ -448,6 +448,20 @@ static void held_out(void)
     s_held.tex = -1;
 }
 
+/* Every finished frame is published, the held one too: before the window makes
+ * new shared textures, whose numbers are those of the old ones. */
+static void flips_out(void)
+{
+    pthread_mutex_lock(&s_job_lock);
+    while (s_job_n) {
+        pthread_mutex_unlock(&s_job_lock);
+        Sleep(0);
+        pthread_mutex_lock(&s_job_lock);
+    }
+    held_out();                                 /* the flip thread's, but it has nothing to do */
+    pthread_mutex_unlock(&s_job_lock);
+}
+
 static void *flip_thread(void *unused)
 {
     (void)unused;
@@ -3101,6 +3115,9 @@ static int be_draw(const Nv2aTarget *t, uint32_t prim, const Nv2aVshOutput *v, u
             && hud_page(&s_page, &box, (float)s_w, (float)s_h,
                         st.u.stage_program && !scene_overlay(&st, prim, n),
                         s_last_page && ssx3_InGameMenuUp())) {
+            if (!s_last_page)
+                log_msg(LOG_DEBUG, "HUD", "loading page over the race at flip %u, menu %s", s_spike_frame,
+                        ssx3_InGameMenuUp() ? "up" : "down");
             s_hud_menu = 1;
             vkr_set_pillarbox(s_vk, 1);
         }
@@ -3838,7 +3855,8 @@ static void be_flip(const Nv2aTarget *t)
     {
         /* The window's shared frame textures (Windows): made, or made again
          * at a new size, before this frame is submitted into one of them. */
-        static int full_set;
+        static int full_set, had;
+        int wanted;
         uint32_t sw, sh;
         uint8_t luid[8], dluid[8];
         void *handles[20];
@@ -3848,10 +3866,15 @@ static void be_flip(const Nv2aTarget *t)
             vkr_want_full(s_vk, getenv("RECOMP_RECORD") || getenv("RECOMP_MBLUR_TEST")
                                 || getenv("RECOMP_HF_CHECK"));
         }
-        if (vkr_shared_wanted(s_vk, &sw, &sh, luid)
+        wanted = vkr_shared_wanted(s_vk, &sw, &sh, luid);
+        if (wanted && had) {
+            had = 0;
+            flips_out();
+        }
+        if (wanted
             && (nh = xbox_FramebufferSharedMake(sw, sh, handles, dluid)) >= 4) {
             extern int xbox_FramebufferSharedClaim(int i);
-            vkr_shared_import(s_vk, handles, nh, sw, sh, dluid);
+            had = vkr_shared_import(s_vk, handles, nh, sw, sh, dluid);
             /* High FPS only (20 textures): copy only into ones the window
              * handed back. At 60 (4 textures) the keyed mutex's wait is the
              * back-pressure: with claims every frame found all 4 queued at
