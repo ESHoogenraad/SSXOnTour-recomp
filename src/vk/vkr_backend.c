@@ -719,9 +719,13 @@ static int pick_target(const Nv2aTarget *t, int *offscreen)
     return is_main(t);
 }
 
+/* Leading full-screen passes, shared across batches until the next flip. */
+static int s_page;
+static int s_last_page;
+
 static void fill_state(const Nv2aTarget *t, VkrDrawState *st)
 {
-    vkr_set_pillarbox(s_vk, !ssx3_WidescreenNow());
+    vkr_set_pillarbox(s_vk, s_page == 2 || !ssx3_WidescreenNow());
     VkrUniforms *u = &st->u;
     int k;
     st->point_size = t->point_size;
@@ -3089,6 +3093,17 @@ static int be_draw(const Nv2aTarget *t, uint32_t prim, const Nv2aVshOutput *v, u
             st.clip2d = !offscreen && !sprite && !st.keep_edges && n && v[0].pos[3] == 1.0f && ssx3_WidescreenNow();
         }
         bind_textures(&st);
+        /* Between heats the race runs behind a full-screen loading page.
+         * The bar outline is in its artwork. Use the same 4:3 mapping for
+         * that artwork, its moving fill and its text, even with edge HUD off. */
+        if (s_page >= 0 && s_page < 2 && !offscreen && !sprite && !hud_split()
+            && (waits || (ssx3_WidescreenNow() && flat_box(v, n, &box)))
+            && hud_page(&s_page, &box, (float)s_w, (float)s_h,
+                        st.u.stage_program && !scene_overlay(&st, prim, n),
+                        s_last_page && ssx3_InGameMenuUp())) {
+            s_hud_menu = 1;
+            vkr_set_pillarbox(s_vk, 1);
+        }
         primlog(&st, n, 0);
         {
             static int no_shadow = -1;
@@ -3737,6 +3752,8 @@ static void be_flip(const Nv2aTarget *t)
     hud_draw_held();
     hud_layout_flip(&s_hud);
     s_hud_menu = 0;
+    s_last_page = s_page == 2;
+    s_page = 0;
     s_spike_frame++;
     s_hud_order = 0;
     if (s_hud_trace_frame)

@@ -23,6 +23,22 @@ typedef struct { HudBox b; float shift, pending, from; int pend_n; unsigned chan
 /* The elements of the last frame and those of this one so far. */
 typedef struct { HudGroup last[HUD_MAX_BOXES], now[HUD_MAX_BOXES]; int nlast, nnow; unsigned frame; } HudLayout;
 
+/* 0 before the first cover, 1 after it, 2 for a page, -1 once ordinary
+ * HUD pieces have started. Ignore empty draws. A later fade over a HUD
+ * or a screen copy during a monster trick cannot start a page. */
+static inline int hud_page(int *state, const HudBox *b, float w, float h, int artwork, int continuing)
+{
+    if (*state < 0 || *state == 2 || b->x1 <= b->x0 || b->y1 <= b->y0)
+        return 0;
+    if (b->x0 > 1 || b->y0 > 1 || b->x1 < w - 1 || b->y1 < h - 1) {
+        *state = -1;
+        return 0;
+    }
+    /* The first cover drops out during the fade into the briefing. */
+    *state = (*state == 1 || continuing) && artwork ? 2 : 1;
+    return *state == 2;
+}
+
 int   hud_near(const HudBox *a, const HudBox *b, float dx);
 /* 1: the two pieces belong to the same element. */
 int   hud_touch(const HudBox *a, const HudBox *b);

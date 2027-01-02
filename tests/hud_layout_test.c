@@ -284,6 +284,27 @@ static const HudBox bar = {56, 265, 42, 61}, find30 = {203, 211, 64, 79};
 
 int main(void)
 {
+    /* Between heats the cover and loading page can be in separate
+     * batches. A later fade over a racing HUD isn't a new page. */
+    {
+        const HudBox cover = { 0, 640, 0, 480 }, empty = { 640, 640, 0, 0 };
+        const HudBox meter = { 196, 238, 414, 436 }, half = { 0, 320, 0, 480 };
+        int covers = 0;
+        CHECK(hud_page(&covers, &cover, 640, 480, 1, 1));
+        covers = 0;
+        CHECK(!hud_page(&covers, &empty, 640, 480, 1, 0));
+        CHECK(!hud_page(&covers, &cover, 640, 480, 0, 0));
+        CHECK(hud_page(&covers, &cover, 640, 480, 1, 0));
+        covers = 0;
+        CHECK(!hud_page(&covers, &cover, 640, 480, 1, 0));
+        CHECK(!hud_page(&covers, &cover, 640, 480, 0, 0));
+        CHECK(!hud_page(&covers, &meter, 640, 480, 1, 0));
+        CHECK(!hud_page(&covers, &cover, 640, 480, 1, 0));
+        covers = 0;
+        CHECK(!hud_page(&covers, &half, 640, 480, 1, 0));
+        CHECK(!hud_page(&covers, &half, 640, 480, 1, 0));
+    }
+
     /* The clock is a run of glyphs across the screen's centre line: it stays
      * in the middle. The progress bar and "Find 30" go to the left edge. */
     layout(k_nopopup, N(k_nopopup));
