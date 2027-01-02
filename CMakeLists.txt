@@ -281,6 +281,11 @@ else()
     add_executable(hf_time_test tests/hf_time_test.c src/vk/hf_time.c)
     target_link_libraries(hf_time_test PRIVATE m)
     add_test(NAME hf_time_test COMMAND hf_time_test)
+    # The game's step counts, handed from its thread to the renderer's (tests/hf_steps_test.c).
+    add_executable(hf_steps_test tests/hf_steps_test.c src/hifps.c src/log.c)
+    target_include_directories(hf_steps_test PRIVATE src ${XBOXRECOMP_DIR}/src)
+    target_link_libraries(hf_steps_test PRIVATE pthread)
+    add_test(NAME hf_steps_test COMMAND hf_steps_test)
     # Offscreen GPU targets make room for new ones (tests/vkr_offscreen_test.c; needs a GPU).
     if(SSX3_VULKAN)
         add_executable(vkr_offscreen_test tests/vkr_offscreen_test.c src/log.c)

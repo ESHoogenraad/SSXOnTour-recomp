@@ -392,7 +392,7 @@ void sub_000DE4F0(void)
 }
 
 /*
- * Draw distance and LOD (f1_menu.c), 0.5 to 3.0 times the game's own.
+ * Draw distance and LOD (f1_menu.c), 0.5 to 3.5 times the game's own.
  *
  * Draw distance: a race camera's far limit (camera +0x1c) goes into both its
  * projection and the box test that hides scenery, so scaling it for the

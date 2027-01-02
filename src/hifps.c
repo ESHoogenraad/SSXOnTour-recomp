@@ -8,6 +8,7 @@
  * shown before.
  */
 #include "log.h"
+#include "vk/vkr_thread.h"
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -187,9 +188,9 @@ void ssx3_HfFlip(void)
  * calls, and in menus, the count stands still and the flips' times decide. */
 #define HF_STEPQ 16
 static struct { double steps, at; } s_stepq[HF_STEPQ];
-static volatile LONG s_stepq_in, s_stepq_out;
-static int s_stepq_put;                         /* the last ssxot_HfPresent() left an entry */
-static int s_stepq_undone;                      /* ... and that one was taken back */
+static unsigned s_stepq_in, s_stepq_out;        /* s_stepq_lock */
+static pthread_mutex_t s_stepq_lock = PTHREAD_MUTEX_INITIALIZER;
+static int s_stepq_put;                         /* the last ssxot_HfPresent() left an entry (the game's thread) */
 static volatile LONG s_steps = 1;               /* 0 means unknown */
 
 static double steps_ms(void)
@@ -207,35 +208,23 @@ void ssxot_HfStep(void)
 
 void ssxot_HfPresent(void)
 {
-    LONG in = s_stepq_in, waiting = in - InterlockedCompareExchange(&s_stepq_out, 0, 0);
-    s_stepq_put = 0;
-    if (s_stepq_undone && waiting > 0) {        /* its place is used again: many tries do not fill the queue */
-        s_stepq[(in - 1) % HF_STEPQ].at = steps_ms();
-        s_stepq[(in - 1) % HF_STEPQ].steps = (double)s_steps;
-        s_stepq_undone = 0;
-        s_stepq_put = 1;
-        return;
+    pthread_mutex_lock(&s_stepq_lock);
+    s_stepq_put = s_stepq_in - s_stepq_out < HF_STEPQ;      /* full: nobody takes them (RECOMP_FPS=60) */
+    if (s_stepq_put) {
+        s_stepq[s_stepq_in % HF_STEPQ].steps = (double)s_steps;
+        s_stepq[s_stepq_in++ % HF_STEPQ].at = steps_ms();
     }
-    s_stepq_undone = 0;
-    if (waiting >= HF_STEPQ)
-        return;                                 /* nobody takes them (RECOMP_FPS=60) */
-    s_stepq[in % HF_STEPQ].steps = (double)s_steps;
-    s_stepq[in % HF_STEPQ].at = steps_ms();
-    s_stepq_put = 1;
-    InterlockedExchange(&s_stepq_in, in + 1);
+    pthread_mutex_unlock(&s_stepq_lock);
 }
 
-/* The entry stays, marked as old and unknown: the renderer passes over it when
- * the next one is there. Taking it out could cross the renderer taking it. */
+/* Taken out again, unless the renderer has it already. */
 void ssxot_HfPresentUndo(void)
 {
-    if (s_stepq_put) {
-        LONG i = (s_stepq_in - 1) % HF_STEPQ;
-        s_stepq[i].steps = 0.0;
-        s_stepq[i].at = -1e9;
-        s_stepq_undone = 1;
-    }
+    pthread_mutex_lock(&s_stepq_lock);
+    if (s_stepq_put && s_stepq_in != s_stepq_out)
+        s_stepq_in--;
     s_stepq_put = 0;
+    pthread_mutex_unlock(&s_stepq_lock);
 }
 
 /* The flipped frame's count, 0 unknown. Counts over 200 ms old are left out
@@ -243,14 +232,12 @@ void ssxot_HfPresentUndo(void)
  * frames ahead of the renderer at most, 100 ms at 30 a second.) */
 double ssxot_HfFrameSteps(void)
 {
-    LONG out = s_stepq_out, in = InterlockedCompareExchange(&s_stepq_in, 0, 0);
-    double steps, now;
-    if (out == in)
-        return 0.0;
-    now = steps_ms();
-    while (in - out > 1 && now - s_stepq[out % HF_STEPQ].at > 200.0)
-        out++;
-    steps = s_stepq[out % HF_STEPQ].steps;
-    InterlockedExchange(&s_stepq_out, out + 1);
+    double steps = 0.0, now = steps_ms();
+    pthread_mutex_lock(&s_stepq_lock);
+    while (s_stepq_in - s_stepq_out > 1 && now - s_stepq[s_stepq_out % HF_STEPQ].at > 200.0)
+        s_stepq_out++;
+    if (s_stepq_in != s_stepq_out)
+        steps = s_stepq[s_stepq_out++ % HF_STEPQ].steps;
+    pthread_mutex_unlock(&s_stepq_lock);
     return steps;
 }
