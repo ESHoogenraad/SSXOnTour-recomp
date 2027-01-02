@@ -57,6 +57,13 @@ vertex program. This game's terrain is `BF72911C`: drawn in every race frame, al
 is the default for `RECOMP_SCENE_VSH`. `C4F7A68E` looks plausible but draws objects with their own model matrices: each draw
 gives a different camera, and the ink lines came and went. Verified with `RECOMP_CAMFIT_TRACE=1` and
 `tools/camfit_score.py` in a headless race (other programs agree too, but appear in fewer frames), and screenshots with Ink on.
+The pass runs before the first 2D draw. In a monster trick that is not the HUD: the game draws a colour-corrected copy of
+the screen, an untextured full-screen quad blended with ONE / CONSTANT_COLOR, and then the rider and board, so the rider
+had no outline. `scene_overlay` skips those two. Seen in the drawing order of a monster trick on Windows.
+In frames without a usable slope (high in the air, around a jump's photo) the fit gives no camera, and the lines went
+away for 0.7 to 0.9 s in a recorded ride. The ink then uses the last camera of the ride, up to 300 frames old and without
+motion blur: it only needs distances between pixels, which a turned camera doesn't change. Checked in a hidden race with
+the camera left out now and then; not yet seen at a photo.
 
 `RECOMP_SKIP_INTRO` (default on) skips the EA logo and intro movie through `RECOMP_EMPTY_FILES`, which serves
 matching game files as empty (`tests/kernel_mods`). Verified.
@@ -73,8 +80,30 @@ matching game files as empty (`tests/kernel_mods`). Verified.
   a trace override in a headless race, then paused frames with each projection in turn left at 4:3.
 - `src/ssxot_overrides.c` widens a 4:3 aspect to the target's when `RECOMP_WIDESCREEN` is on and the game is in
   an event (`src/game_hooks.c`). Menus stay 4:3 with side bars. Verified in headless races at 16:9 and at 4:3
-  (`RECOMP_WIDESCREEN=0` matches the previous build). Not checked: objects appearing at the wider edges (the game
-  culls for 4:3).
+  (`RECOMP_WIDESCREEN=0` matches the previous build). The software renderer (`RECOMP_GPU=sw`) stays 4:3 in events too:
+  its picture is 640x480 at any window shape. In split screen each half has a 2:3 camera, which is widened in the same
+  way; left at 2:3, the picture was a third too wide at 16:9.
+- Culling follows the widened camera by itself. Every world caller of the box test `sub_001D84F0` passes the race
+  camera's matrix: aspect 1.778 at 16:9, 2.389 at 43:18, 3.556 at 32:9, 1.333 at 4:3 (`RECOMP_CULL_TRACE=1`, Quick
+  Play > Hot Dam > 4 Jump). Consecutive frames at 16:9 and 43:18 show trees, towers and the mountain backdrop
+  sliding over the left and right edges, none appearing inside. No stored "horizontal factor" like SSX 3's was
+  found in this path: `sub_000DDEF0` passes a constant 1.0 to both `sub_001E4930` calls.
+- The moon is a flat sprite (`sub_00172FF0`, glints `sub_00172980`; projected in `sub_0016BBD0`), so the HUD layout
+  squeezed it and moved it by thirds of the screen, and the game hid it when its centre left the screen
+  (`sub_001D8330`, called to `0x0016BD3B`). In widescreen its sprites now carry `SPRITE_TAG` in x, `be_draw` leaves
+  tagged sprites where they are, and the point test has a margin. The flat layer is 720x560 units on the 640x480
+  screen (`sub_001E4B30`), so on the Xbox the moon is nearer to the middle than its place in the sky, by a ninth
+  sideways and a seventh up or down; widescreen takes that out, 4:3 is left as it was.
+- Visible lists: `sub_000CF6A0`, `sub_000C6D50` and the functions after it append to fixed arrays in one block
+  (capacities in `ssxot_overrides.c`, worked out from the offsets); only the list at +0x8F80 is checked by the
+  game. Overflowing them crashed a test that kept every box. The wrappers drop what does not fit and say so once
+  (`[LISTS]`); `RECOMP_CULL_TRACE=1` logs the peaks. Read in the code: a single object goes to one of two lists or to
+  neither (`sub_000C6D50`, `sub_000C6EC0`, `sub_000C7010`); of a cell's chains `sub_000C72A0` adds what has
+  (flags & 7) == 7, `sub_000C7320` everything, `sub_000C7380` what has flags 7 exactly, all minus what
+  `sub_0001EED0` finds hidden. Near the end of a list an object can still be left out. Fullest in seven Windows
+  sessions: 446 of 640, 312 of 512, 34 of 128 and 44 of 64.
+- GPU visibility tests (`sub_001EC060` queues, `sub_001D48F0` reads) always answer 0 pixels with the Vulkan
+  renderer, read in the code, so lamp halos that ask for one probably stay hidden. Not fixed, at any aspect.
 - Game state, found by diffing `.data` snapshots labelled by screenshot (`tools/snap_data.py`) and then reading
   the code that writes the words. Observed in headless runs (front end, loading, briefing, countdown, racing,
   pause, quit dialog, quit to the map):
@@ -96,6 +125,26 @@ matching game files as empty (`tests/kernel_mods`). Verified.
   clock included. Text across the centre line is now a centred element that joins only a piece holding it whole
   (`src/vk/vkr_hud.c`, `tests/hud_layout_test.c`). Seen with `RECOMP_HUD_TRACE=1`; headless runs need
   `RECOMP_WIDESCREEN=1`, since `auto` follows the 640x480 dummy window to 4:3.
+- Widescreen HUD, a prompt and split screen: "MOVE & HOLD!" lost the ring of its stick to the left edge in 24 of 71
+  frames, and in split screen "2ND" came within a pixel of player 2's boost meter and took both meters and the
+  divider to the right. A small picture that touches a line of text across the centre now belongs to it, each player's
+  elements are placed in their own half, and the 2D draws wait until something else is drawn or the frame ends, so that
+  their pieces are known; a draw used to take the place of last frame's element. Text drawn after a panel goes with the panel, not with the line of text it
+  starts beside. The tint of each half keeps its outer edge. (Boxes in
+  `tests/hud_layout_test.c` from `RECOMP_HUD_TRACE=2` runs.)
+- Widescreen HUD, the progress bar: it is two pieces, what is done and what is left. From about 87% on what is left is
+  as small as a letter, a word space from the clock, so it counted as text of the clock and went to the middle with the
+  marker's rays and the goal's text (seen at the end of a 300 m rail mission). A piece end to end with a longer one of
+  the same height is now part of that bar, and text right under the bar goes with it: a short goal such as "Find 15"
+  stood by the clock for the first 60%.
+- The boost blur and the glow sample the surface the frame is drawn into, before the HUD is drawn. Guest memory only
+  gets finished frames, so they had an earlier frame with its HUD: score, place and boost meter were smeared while
+  boosting. A draw that samples that surface now gets the picture so far (`vkr_screen_tex`); `RECOMP_SCREEN_TEX=0` gives the
+  old behaviour.
+- Everything but the rider and the HUD went black during a monster trick. The game darkens the scene then with a colour
+  correction: it samples the screen and looks its red, green and blue up in tables, with the texture modes DEPENDENT_AR
+  and DEPENDENT_GB, which the fragment shader didn't have and read as black. The postcard uses one of them too. The
+  picture of the screen has the target's size for such a draw, so the scene stays sharp.
 
 ## Tools that found these
 

@@ -51,6 +51,7 @@ typedef struct {
     float    hud_shift;             /* NDC x offset of 2D vertices (HUD anchored to an edge) */
     int      keep_edges;            /* 2D vertices on the screen edges stay there (full-width passes) */
     int      clip2d;                /* discard outside the guest screen (2D, widescreen) */
+    int      copies_screen;         /* samples the current main target for a scene effect */
     /* Stencil (NV2A STENCIL_*; func GL enum 0x200..0x207, ops GL enums) */
     int      stencil_test;
     uint32_t stencil_func, stencil_ref, stencil_read_mask, stencil_write_mask;
@@ -88,6 +89,8 @@ int vkr_has_bc7(VkrContext *c);
 int     vkr_offscreen_use(VkrContext *c, uint32_t key, uint32_t w, uint32_t h, float scale, float zmax);
 void    vkr_offscreen_done(VkrContext *c);
 VkrTex *vkr_offscreen_tex(VkrContext *c, uint32_t key);
+/* The main target as it is now, to sample; opaque: its alpha reads as 1. */
+VkrTex *vkr_screen_tex(VkrContext *c, int opaque);
 int     vkr_offscreen_size(VkrContext *c, uint32_t key, uint32_t *w, uint32_t *h);
 /* BC7 with mips (levels back to back, as in a DDS); NULL if not possible now. */
 #define VKR_TEX_ALPHA2 1u                /* alpha on the PS2 scale: x2 when sampled */
