@@ -142,10 +142,11 @@ int main(void)
         return 77;
     }
     CHECK(draw_into(c, SHOWN, 256), -1);
-    for (i = 0; i < 40; i++) {
+    for (i = 0; i < 120; i++) {
         CHECK(draw_into(c, KEPT, 128), i);                          /* drawn every frame */
         CHECK(vkr_offscreen_tex(c, SHOWN) != NULL, i);              /* drawn once, shown every frame */
-        CHECK(draw_into(c, 0x83000000u + (uint32_t)i * 0x40000u, i & 1 ? 256 : 128), i);
+        if (i < 40 || i % 5 == 0)                                   /* every frame, then now and then */
+            CHECK(draw_into(c, 0x83000000u + (uint32_t)i * 0x40000u, i & 1 ? 256 : 128), i);
         CHECK(vkr_offscreen_tex(c, KEPT) != NULL, i);
         slot = vkr_flip_submit(c);
         CHECK(slot >= 0 && vkr_frame_pixels(c, slot), i);

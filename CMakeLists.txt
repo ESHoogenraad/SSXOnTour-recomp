@@ -285,6 +285,11 @@ else()
         target_link_libraries(vkr_offscreen_test PRIVATE vkr)
         add_test(NAME vkr_offscreen_test COMMAND vkr_offscreen_test)
         set_tests_properties(vkr_offscreen_test PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "RECOMP_RES=960")
+        # Textures that change every frame are made from old ones' images (tests/vkr_tex_test.c).
+        add_executable(vkr_tex_test tests/vkr_tex_test.c src/log.c)
+        target_link_libraries(vkr_tex_test PRIVATE vkr)
+        add_test(NAME vkr_tex_test COMMAND vkr_tex_test)
+        set_tests_properties(vkr_tex_test PROPERTIES SKIP_RETURN_CODE 77)
     endif()
     # The shop-preview mod maker (tools/shop_preview_mod.py; the shop screens are checked when game/ has them).
     find_package(Python3 COMPONENTS Interpreter)

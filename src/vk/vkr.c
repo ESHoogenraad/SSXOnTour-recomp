@@ -47,6 +47,10 @@ static double vkr_now_ms(void)
 }
 
 #define VKR_BUF_BYTES (32u << 20)       /* vertex+index staging per frame */
+/* The same for a frame kept for its images (vkr_hf_capture), which also holds
+ * the previous frame's data: in busy places 32 MB ran full, and every image
+ * was drawn all over again. */
+#define VKR_CAP_BYTES (96u << 20)
 #define VKR_FRAMES 2                    /* frames in flight */
 /* Slots of their own for the images between game frames that are a captured
  * frame run again (vkr_hf_replay): fr[VKR_FRAMES..], a command buffer and a
@@ -57,7 +61,7 @@ static double vkr_now_ms(void)
 #define VKR_SPEC_WORDS 39               /* xbox.frag SPEC + S0..S37 */
 #define VKR_PIPE_INDEX 8192
 
-#define VKR_OFF_MAX 8                 /* offscreen targets kept; a level uses up to six */
+#define VKR_OFF_MAX 12                /* offscreen targets kept; a level uses up to six */
 #define VKR_OFF_KEY 0x0FF5C0000000000ull        /* | the guest address: an offscreen target's texture key */
 #define VKR_SCREEN_MAX 12             /* pictures of the screen so far in one frame (vkr_screen_tex) */
 #define VKR_OFF_OLD 7                 /* earlier pictures of one kept for a frame's images (off_renew) */
@@ -68,9 +72,22 @@ struct VkrTex {
     uint64_t bytes;                 /* device memory it counts for */
     uint32_t flags;                 /* VKR_TEX_* */
     uint32_t last_use;              /* flip serial of the last lookup/update */
+    uint32_t levels;                /* mip levels; 0 = BC7: its memory is not used again */
     VkImage img;
-    VkDeviceMemory mem;
+    VkDeviceMemory mem;             /* its own, or NULL: a piece of blk */
+    struct TexBlock *blk;
+    uint32_t piece;
     VkImageView view;
+};
+
+/* Device memory for textures, in blocks of equal pieces (tex_mem_get). */
+#define TEX_PIECES 64
+struct TexBlock {
+    VkDeviceMemory mem;
+    uint64_t used;                  /* a bit per piece */
+    VkDeviceSize piece;             /* bytes, a power of two */
+    int type;                       /* memory type */
+    struct TexBlock *next;
 };
 
 /* What one frame in flight owns: recorded while the previous one renders. */
@@ -188,6 +205,10 @@ struct VkrContext {
     pthread_mutex_t lock;           /* fr[].busy */
     pthread_cond_t freed;
     uint32_t tex_gen;               /* bumped when every texture is freed */
+    VkrTex **dead;                  /* out of the cache, still to be freed (tex_free_dead) */
+    uint32_t ndead, capdead;
+    uint64_t dead_bytes;
+    struct TexBlock *blocks;
     /* aliases of fr[cur] */
     VkCommandBuffer cmd;
     VkFence fence;
@@ -219,6 +240,11 @@ struct VkrContext {
     pthread_cond_t pj_cond;
     struct PipeEntry *pj_head, *pj_tail;
     int pj_started, pj_quit, pj_done;
+    struct PipeEntry *warm;             /* general ones still to be made ahead (pipes_warm), under pj_lock */
+    int warm_threads, warm_n;
+    double warm_t0;
+    VkPipelineCache pcache;             /* kept on disk (pcache_load) */
+    volatile int pcache_new;            /* pipelines since it was saved */
     struct SamplerEntry { uint32_t key; VkSampler s; } samplers[16];
     int nsamplers;
 
@@ -311,7 +337,7 @@ struct VkrContext {
     /* per-frame upload buffer (alias of fr[cur]) */
     VkBuffer buf;
     uint8_t *buf_map;
-    uint32_t buf_used;
+    uint32_t buf_used, buf_size;
     uint32_t upload_serial;         /* bumped whenever buf_used restarts */
 
     /* vkr_draw_vsh: the constants and program last uploaded in this
@@ -368,6 +394,7 @@ static void use_frame(VkrContext *c, int i)
     c->fence = c->fr[i].fence;
     c->buf = c->fr[i].buf;
     c->buf_map = c->fr[i].buf_map;
+    c->buf_size = VKR_BUF_BYTES;
 }
 
 /* Until no frame is in flight or waiting to be read. */
@@ -729,7 +756,7 @@ static int make_crt(VkrContext *c)
     pi.pVertexInputState = &vin; pi.pInputAssemblyState = &ia; pi.pViewportState = &vp;
     pi.pRasterizationState = &rs; pi.pMultisampleState = &ms;
     pi.pColorBlendState = &cb; pi.pDynamicState = &dy; pi.layout = c->crt_layout;
-    CK(vkCreateGraphicsPipelines(c->dev, VK_NULL_HANDLE, 1, &pi, NULL, &c->crt_pipe));
+    CK(vkCreateGraphicsPipelines(c->dev, c->pcache, 1, &pi, NULL, &c->crt_pipe));
     fprintf(stderr, "[VKR] CRT on: curv %.2f scan %.2f mask %.2f vig %.2f ab %.2f glow %.2f "
             "bright %.2f mpitch %.1f (0 = auto) flicker %.3f noise %.2f\n",
             c->crt_p[0], c->crt_p[1], c->crt_p[2], c->crt_p[3], c->crt_p[4],
@@ -853,7 +880,7 @@ static int make_scene(VkrContext *c)
     pi.pVertexInputState = &vin; pi.pInputAssemblyState = &ia; pi.pViewportState = &vp;
     pi.pRasterizationState = &rs; pi.pMultisampleState = &ms;
     pi.pColorBlendState = &cb; pi.pDynamicState = &dy; pi.layout = c->sc_layout;
-    CK(vkCreateGraphicsPipelines(c->dev, VK_NULL_HANDLE, 1, &pi, NULL, &c->sc_pipe));
+    CK(vkCreateGraphicsPipelines(c->dev, c->pcache, 1, &pi, NULL, &c->sc_pipe));
     vkDestroyShaderModule(c->dev, vs, NULL);
     fprintf(stderr, "[VKR] scene pass on: mblur %.2f (near %.0f, mindist %.0f, edge %.2f, cap %.0f,"
             " speed %.3f from %.0f to %.0f, reach %.0f)\n", c->sc_p[0], c->sc_p[1], c->sc_p[2], c->sc_p[3],
@@ -1003,7 +1030,7 @@ static VkPipeline create_pipeline(VkrContext *c, const uint32_t *key)
     pi.pColorBlendState = &cb; pi.pDynamicState = &dy; pi.layout = c->layout;
     {
         double t0 = vkr_now_ms();
-        if (vkCreateGraphicsPipelines(c->dev, VK_NULL_HANDLE, 1, &pi, NULL, &pipe) != VK_SUCCESS) {
+        if (vkCreateGraphicsPipelines(c->dev, c->pcache, 1, &pi, NULL, &pipe) != VK_SUCCESS) {
             fprintf(stderr, "[VKR] pipeline creation failed\n");
             return VK_NULL_HANDLE;
         }
@@ -1012,7 +1039,94 @@ static VkPipeline create_pipeline(VkrContext *c, const uint32_t *key)
                 key[0], key[1], key[2], key[3], key[4], key[5], key[6], key[7],
                 key[8], key[8 + 35] & 255u);
     }
+    c->pcache_new = 1;
     return pipe;
+}
+
+/* The driver's compiled pipelines, kept in a file of ours. Drivers keep their
+ * own, but NVIDIA's on Windows goes by program: every new build began without
+ * (a general pipeline then takes ~0.45 s, and the game stands still).
+ * RECOMP_PIPELINE_CACHE=<file>, 0 = none. Elsewhere Mesa's does the job, so
+ * there is none without it. The driver checks that the data is its own; that
+ * it is whole is checked here. */
+typedef struct { char magic[8]; uint64_t size, hash; } PcacheHead;
+#define PCACHE_MAX (128u << 20)
+
+static uint64_t pcache_hash(const uint8_t *d, size_t n)
+{
+    uint64_t h = 1469598103934665603ull;
+    while (n--) h = (h ^ *d++) * 1099511628211ull;
+    return h;
+}
+
+static int pcache_path(char *out, size_t n)
+{
+    const char *e = getenv("RECOMP_PIPELINE_CACHE");
+    if (e && *e)
+        return strcmp(e, "0") && (size_t)snprintf(out, n, "%s", e) < n;
+#ifdef _WIN32
+    /* where the emulated hard disk is (main.c) */
+    if ((e = getenv("RECOMP_SYSTEM_DIR")) && *e)
+        return (size_t)snprintf(out, n, "%s\\ssxot-pipelines.bin", e) < n;
+    if ((e = getenv("LOCALAPPDATA")) && *e)
+        return (size_t)snprintf(out, n, "%s\\xboxrecomp\\ssxot-pipelines.bin", e) < n;
+#endif
+    return 0;
+}
+
+static void pcache_load(VkrContext *c)
+{
+    VkPipelineCacheCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+    PcacheHead h;
+    char path[1024];
+    uint8_t *d = NULL;
+    FILE *f;
+    if (!pcache_path(path, sizeof path))
+        return;
+    if ((f = fopen(path, "rb"))) {
+        if (fread(&h, sizeof h, 1, f) == 1 && !memcmp(h.magic, "SSXPIPE1", 8) && h.size && h.size <= PCACHE_MAX
+            && (d = (uint8_t *)malloc((size_t)h.size)) && fread(d, 1, (size_t)h.size, f) == h.size
+            && pcache_hash(d, (size_t)h.size) == h.hash) {
+            ci.initialDataSize = (size_t)h.size;
+            ci.pInitialData = d;
+        }
+        fclose(f);
+    }
+    if (vkCreatePipelineCache(c->dev, &ci, NULL, &c->pcache) != VK_SUCCESS)
+        c->pcache = VK_NULL_HANDLE;
+    fprintf(stderr, "[VKR] pipeline cache: %u KB\n", (unsigned)(ci.initialDataSize >> 10));
+    free(d);
+}
+
+/* On the worker, once no pipeline has been made for some seconds. */
+static void pcache_save(VkrContext *c)
+{
+    PcacheHead h = {{'S', 'S', 'X', 'P', 'I', 'P', 'E', '1'}, 0, 0};
+    char path[1024], tmp[1032];
+    size_t n = 0;
+    uint8_t *d = NULL;
+    FILE *f;
+    int ok = 0;
+    c->pcache_new = 0;
+    if (!c->pcache || !pcache_path(path, sizeof path)
+        || vkGetPipelineCacheData(c->dev, c->pcache, &n, NULL) != VK_SUCCESS || !n || n > PCACHE_MAX
+        || !(d = (uint8_t *)malloc(n)) || vkGetPipelineCacheData(c->dev, c->pcache, &n, d) != VK_SUCCESS) {
+        free(d);
+        return;
+    }
+    h.size = n; h.hash = pcache_hash(d, n);
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    if ((f = fopen(tmp, "wb"))) {
+        ok = fwrite(&h, sizeof h, 1, f) == 1 && fwrite(d, 1, n, f) == n;
+        ok = fclose(f) == 0 && ok;
+#ifdef _WIN32
+        ok = ok && MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING);
+#else
+        ok = ok && rename(tmp, path) == 0;
+#endif
+        if (!ok) remove(tmp);
+    }
+    free(d);
 }
 
 /* Compiles specialized pipelines in the background: one took ~90 ms on
@@ -1024,8 +1138,15 @@ static void *pipe_worker(void *arg)
     for (;;) {
         struct PipeEntry *e;
         VkPipeline p;
-        while (!c->pj_head && !c->pj_quit)
-            pthread_cond_wait(&c->pj_cond, &c->pj_lock);
+        while (!c->pj_head && !c->pj_quit) {
+            if (!c->pcache_new || !c->pcache)
+                pthread_cond_wait(&c->pj_cond, &c->pj_lock);
+            else if (!vkr_cond_wait_ms(&c->pj_cond, &c->pj_lock, 3000) && !c->pj_head && !c->warm_threads) {
+                pthread_mutex_unlock(&c->pj_lock);
+                pcache_save(c);
+                pthread_mutex_lock(&c->pj_lock);
+            }
+        }
         if (c->pj_quit)
             break;
         e = c->pj_head;
@@ -1044,10 +1165,120 @@ static void *pipe_worker(void *arg)
     return NULL;
 }
 
-/* Every pipeline, and the thread that compiles them (the next miss starts it
+/* The general pipelines the game uses: blending (on, source, destination,
+ * equation), write mask, vertex program on the GPU, topology, w-buffer, and
+ * whether for the main target (else an offscreen one, without MSAA). Not the
+ * lines: their width goes by the resolution. Soonest needed first. */
+static const uint16_t k_general[][9] = {
+    {1, 770, 771, 0x8006, 7, 0, 0, 0, 1}, {1, 770, 771, 0x8006, 7, 1, 0, 0, 1},
+    {1, 0, 1, 0x8006, 7, 1, 0, 0, 1},     {1, 1, 0, 0x8006, 7, 1, 0, 0, 1},
+    {0, 0, 0, 0, 7, 1, 0, 0, 1},          {1, 770, 1, 0x8006, 7, 1, 0, 0, 1},
+    {1, 0, 769, 0x8006, 7, 1, 0, 0, 1},   {1, 770, 771, 0x8006, 7, 1, 2, 0, 1},
+    {1, 0, 1, 0x8006, 0, 1, 0, 0, 1},     {1, 1, 0x8001, 0x8006, 7, 0, 0, 0, 1},
+    {1, 770, 1, 0x8006, 7, 1, 2, 0, 1},   {1, 770, 1, 0x8006, 8, 1, 0, 0, 1},
+    {1, 1, 0, 0x8006, 7, 0, 0, 0, 1},     {1, 0, 1, 0x8006, 7, 0, 0, 0, 1},
+    {1, 770, 771, 0x8006, 7, 0, 2, 0, 1}, {1, 1, 0x8001, 0x8006, 7, 1, 0, 0, 1},
+    {0, 0, 0, 0, 7, 0, 0, 0, 1},          {1, 770, 1, 0x8006, 7, 0, 2, 0, 1},
+    {1, 0, 769, 0x8006, 7, 0, 0, 0, 1},   {1, 0, 1, 0x8006, 0, 0, 0, 0, 1},
+    {1, 770, 1, 0x8006, 7, 0, 0, 0, 1},   {1, 770, 1, 0x8006, 8, 0, 0, 0, 1},
+    {1, 1, 0, 0x8006, 0xF, 1, 0, 0, 0},   {1, 770, 771, 0x8006, 0xF, 1, 0, 0, 0},
+    {1, 770, 1, 0x8006, 0xF, 1, 0, 0, 0}, {1, 1, 0, 0x8006, 8, 1, 0, 0, 0},
+    {1, 770, 771, 0x8006, 7, 1, 0, 0, 0}, {1, 1, 0, 0x8006, 0xF, 0, 0, 0, 0},
+};
+
+static void *warm_worker(void *arg)
+{
+    VkrContext *c = (VkrContext *)arg;
+    struct PipeEntry *e;
+    pthread_mutex_lock(&c->pj_lock);
+    while ((e = c->warm)) {
+        VkPipeline p;
+        c->warm = e->next_job;
+        e->next_job = NULL;
+        pthread_mutex_unlock(&c->pj_lock);
+        p = create_pipeline(c, e->key);
+        pthread_mutex_lock(&c->pj_lock);
+        e->built = p;
+        e->next_job = e;                /* done */
+        pthread_cond_broadcast(&c->pj_cond);
+    }
+    if (!--c->warm_threads && c->warm_n) {
+        fprintf(stderr, "[VKR] %d general pipelines made ahead in %.0f ms\n", c->warm_n, vkr_now_ms() - c->warm_t0);
+        c->warm_n = 0;
+    }
+    pthread_cond_broadcast(&c->pj_cond);
+    pthread_mutex_unlock(&c->pj_lock);
+    return NULL;
+}
+
+static struct PipeEntry *pipe_new(VkrContext *c, const uint32_t *key, uint32_t slot);
+static uint32_t pipe_slot(const VkrContext *c, const uint32_t *key);
+
+/* Makes them on threads of their own, at the start and after a change of the
+ * settings: made when first drawn with, each stops the game. */
+static void pipes_warm(VkrContext *c)
+{
+    uint32_t main = (uint32_t)(c->cur_off < 0 ? c->samples : c->main.samples);
+    int i, k;
+    if (c->tags)                        /* other shaders */
+        return;
+    pthread_mutex_lock(&c->pj_lock);
+    for (i = (int)(sizeof k_general / sizeof k_general[0]) - 1; i >= 0; i--) {
+        const uint16_t *g = k_general[i];
+        uint32_t key[8 + VKR_SPEC_WORDS] = {0}, slot;
+        struct PipeEntry *e;
+        for (k = 0; k < 7; k++) key[k] = g[k];
+        key[7] = g[7] | (g[8] ? main : 1u) << 8;
+        slot = pipe_slot(c, key);
+        if (c->pipe_index[slot] || !(e = pipe_new(c, key, slot)))
+            continue;
+        e->pending = 1;
+        e->next_job = c->warm;
+        c->warm = e;
+        c->warm_n++;
+    }
+    c->warm_t0 = vkr_now_ms();
+    while (c->warm && c->warm_threads < 3) {
+        pthread_t th;
+        if (pthread_create(&th, NULL, warm_worker, c) != 0)
+            break;                      /* made when needed (pipe_need) */
+        pthread_detach(th);
+        c->warm_threads++;
+    }
+    pthread_mutex_unlock(&c->pj_lock);
+}
+
+/* A general pipeline that is drawn with now: made here if no thread has begun
+ * with it, else waited for. */
+static void pipe_need(VkrContext *c, struct PipeEntry *e)
+{
+    struct PipeEntry **p;
+    pthread_mutex_lock(&c->pj_lock);
+    for (p = &c->warm; *p && *p != e; p = &(*p)->next_job)
+        ;
+    if (*p) {
+        *p = e->next_job;
+        pthread_mutex_unlock(&c->pj_lock);
+        e->pipe = create_pipeline(c, e->key);
+    } else {
+        while (e->next_job != e)
+            pthread_cond_wait(&c->pj_cond, &c->pj_lock);
+        pthread_mutex_unlock(&c->pj_lock);
+        e->pipe = e->built;
+    }
+    e->pending = 0;
+}
+
+/* Every pipeline, and the threads that compile them (the next miss starts them
  * again). Nothing may be in flight. */
 static void free_pipes(VkrContext *c)
 {
+    pthread_mutex_lock(&c->pj_lock);
+    c->warm = NULL;
+    c->warm_n = 0;
+    while (c->warm_threads)
+        pthread_cond_wait(&c->pj_cond, &c->pj_lock);
+    pthread_mutex_unlock(&c->pj_lock);
     if (c->pj_started) {
         pthread_mutex_lock(&c->pj_lock);
         c->pj_quit = 1;
@@ -1074,14 +1305,19 @@ static void free_samplers(VkrContext *c)
         vkDestroySampler(c->dev, c->samplers[--c->nsamplers].s, NULL);
 }
 
-/* The entry for a key, made (and its pipeline created or queued) on a miss. */
-static struct PipeEntry *pipe_entry(VkrContext *c, const uint32_t *key)
+/* Where a key is in the index, or would go. */
+static uint32_t pipe_slot(const VkrContext *c, const uint32_t *key)
+{
+    uint32_t slot = pipe_hash(key) % VKR_PIPE_INDEX;
+    while (c->pipe_index[slot] && memcmp(c->pipes[c->pipe_index[slot] - 1]->key, key, sizeof c->pipes[0]->key))
+        slot = (slot + 1) % VKR_PIPE_INDEX;
+    return slot;
+}
+
+/* An entry without its pipeline. */
+static struct PipeEntry *pipe_new(VkrContext *c, const uint32_t *key, uint32_t slot)
 {
     struct PipeEntry *e;
-    uint32_t slot;
-    for (slot = pipe_hash(key) % VKR_PIPE_INDEX; c->pipe_index[slot]; slot = (slot + 1) % VKR_PIPE_INDEX)
-        if (!memcmp(c->pipes[c->pipe_index[slot] - 1]->key, key, sizeof e->key))
-            return c->pipes[c->pipe_index[slot] - 1];
     if (c->npipes >= VKR_PIPE_INDEX / 2) {
         fprintf(stderr, "[VKR] pipeline cache full\n");
         return NULL;
@@ -1097,17 +1333,29 @@ static struct PipeEntry *pipe_entry(VkrContext *c, const uint32_t *key)
     if (!(e = (struct PipeEntry *)calloc(1, sizeof *e)))
         return NULL;
     memcpy(e->key, key, sizeof e->key);
+    c->pipes[c->npipes] = e;
+    c->pipe_index[slot] = ++c->npipes;
+    return e;
+}
+
+/* The entry for a key, made (and its pipeline created or queued) on a miss. */
+static struct PipeEntry *pipe_entry(VkrContext *c, const uint32_t *key)
+{
+    uint32_t slot = pipe_slot(c, key);
+    struct PipeEntry *e;
+    if (c->pipe_index[slot])
+        return c->pipes[c->pipe_index[slot] - 1];
+    if (!(e = pipe_new(c, key, slot)))
+        return NULL;
     if (!key[8] || c->spec_sync) {
         e->pipe = create_pipeline(c, key);
     } else {
         if (!c->pj_started) {
             pthread_t th;
-            pthread_mutex_init(&c->pj_lock, NULL);
-            pthread_cond_init(&c->pj_cond, NULL);
             if (pthread_create(&th, NULL, pipe_worker, c) != 0) {
                 c->spec_sync = 1;
                 e->pipe = create_pipeline(c, key);
-                goto add;
+                return e;
             }
             pthread_detach(th);
             c->pj_started = 1;
@@ -1119,12 +1367,9 @@ static struct PipeEntry *pipe_entry(VkrContext *c, const uint32_t *key)
             c->pj_head = e;
         c->pj_tail = e;
         e->pending = 1;
-        pthread_cond_signal(&c->pj_cond);
+        pthread_cond_broadcast(&c->pj_cond);
         pthread_mutex_unlock(&c->pj_lock);
     }
-add:
-    c->pipes[c->npipes] = e;
-    c->pipe_index[slot] = ++c->npipes;
     return e;
 }
 
@@ -1153,7 +1398,9 @@ static VkPipeline get_pipeline(VkrContext *c, const VkrDrawState *st, int gpu_vs
     spec_words(c, st, key + 8);
     if (!(e = pipe_entry(c, key)))
         return VK_NULL_HANDLE;
-    if (e->pending) {
+    if (e->pending && !key[8])          /* RECOMP_VKR_SPEC=0 */
+        pipe_need(c, e);
+    else if (e->pending) {
         pthread_mutex_lock(&c->pj_lock);
         if (e->next_job == e) {
             e->pipe = e->built;
@@ -1164,7 +1411,8 @@ static VkPipeline get_pipeline(VkrContext *c, const VkrDrawState *st, int gpu_vs
     if ((p = e->pipe) || !key[8])
         return p;
     memset(key + 8, 0, VKR_SPEC_WORDS * sizeof key[0]);
-    e = pipe_entry(c, key);
+    if ((e = pipe_entry(c, key)) && e->pending)
+        pipe_need(c, e);
     return e ? e->pipe : VK_NULL_HANDLE;
 }
 
@@ -1478,7 +1726,10 @@ VkrContext *vkr_create(void)
     }
     pthread_mutex_init(&c->lock, NULL);
     pthread_cond_init(&c->freed, NULL);
+    pthread_mutex_init(&c->pj_lock, NULL);
+    pthread_cond_init(&c->pj_cond, NULL);
     use_frame(c, 0);
+    pcache_load(c);
     if (!make_layout(c)) goto fail;
     crt_config(c);
     if (c->crt && !make_crt(c))
@@ -1495,6 +1746,7 @@ VkrContext *vkr_create(void)
         if (c->scene)
             fprintf(stderr, "[VKR] rider tags %s\n", c->tags ? "on" : c->dual_src ? "off" : "off (no dualSrcBlend)");
     }
+    pipes_warm(c);
     return c;
 fail:
     fprintf(stderr, "[VKR] init failed\n");
@@ -1557,18 +1809,86 @@ uint32_t vkr_tex_generation(VkrContext *c)
     return c->tex_gen;
 }
 
+/* Memory for a texture. An allocation of its own is slow on Windows, to make
+ * and to free, so all but the large ones get a piece of a block: 64 pieces,
+ * each a power of two. */
+static int tex_mem_get(VkrContext *c, VkrTex *t)
+{
+    VkMemoryRequirements mr;
+    VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    struct TexBlock *b;
+    VkDeviceSize piece = 4096;
+    int m;
+    vkGetImageMemoryRequirements(c->dev, t->img, &mr);
+    m = find_mem(c, mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (m < 0) m = 0;
+    ai.memoryTypeIndex = (uint32_t)m;
+    while (piece < mr.size || piece < mr.alignment)
+        piece <<= 1;
+    if (piece > (512u << 10)) {
+        ai.allocationSize = mr.size;
+        return vkAllocateMemory(c->dev, &ai, NULL, &t->mem) == VK_SUCCESS
+               && vkBindImageMemory(c->dev, t->img, t->mem, 0) == VK_SUCCESS;
+    }
+    for (b = c->blocks; b && (b->piece != piece || b->type != m || b->used == ~0ull); b = b->next)
+        ;
+    if (!b) {
+        if (!(b = (struct TexBlock *)calloc(1, sizeof *b)))
+            return 0;
+        ai.allocationSize = piece * TEX_PIECES;
+        if (vkAllocateMemory(c->dev, &ai, NULL, &b->mem) != VK_SUCCESS) { free(b); return 0; }
+        b->piece = piece; b->type = m;
+        b->next = c->blocks;
+        c->blocks = b;
+    }
+    for (t->piece = 0; b->used >> t->piece & 1; t->piece++)
+        ;
+    b->used |= 1ull << t->piece;
+    t->blk = b;
+    return vkBindImageMemory(c->dev, t->img, b->mem, t->piece * piece) == VK_SUCCESS;
+}
+
+/* The texture and its memory; a block left empty stays for the next ones
+ * while it is the only one with room. */
+static void tex_destroy(VkrContext *c, VkrTex *t)
+{
+    struct TexBlock *b = t->blk, *o, **p;
+    vkDestroyImageView(c->dev, t->view, NULL);
+    vkDestroyImage(c->dev, t->img, NULL);
+    vkFreeMemory(c->dev, t->mem, NULL);
+    if (b)
+        b->used &= ~(1ull << t->piece);
+    free(t);
+    if (!b || b->used)
+        return;
+    for (o = c->blocks; o && (o == b || o->piece != b->piece || o->type != b->type || o->used == ~0ull); o = o->next)
+        ;
+    if (!o)
+        return;
+    for (p = &c->blocks; *p != b; p = &(*p)->next)
+        ;
+    *p = b->next;
+    vkFreeMemory(c->dev, b->mem, NULL);
+    free(b);
+}
+
 static void tex_free_all(VkrContext *c)
 {
-    c->tex_gen++;
     uint32_t i;
-    for (i = 0; i < c->ntexs; i++) {
-        VkrTex *t = c->texs[i];
-        vkDestroyImageView(c->dev, t->view, NULL);
-        vkDestroyImage(c->dev, t->img, NULL);
-        vkFreeMemory(c->dev, t->mem, NULL);
-        free(t);
-    }
+    c->tex_gen++;
+    for (i = 0; i < c->ntexs; i++)
+        tex_destroy(c, c->texs[i]);
     free(c->texs);
+    for (i = 0; i < c->ndead; i++)
+        tex_destroy(c, c->dead[i]);
+    free(c->dead);
+    c->dead = NULL; c->ndead = c->capdead = 0; c->dead_bytes = 0;
+    while (c->blocks) {
+        struct TexBlock *b = c->blocks;
+        c->blocks = b->next;
+        vkFreeMemory(c->dev, b->mem, NULL);
+        free(b);
+    }
     c->texs = NULL; c->ntexs = c->captexs = 0; c->tex_bytes = 0; c->white = NULL;
     free(c->hidx);
     c->hidx = NULL; c->hcap = 0;
@@ -1613,24 +1933,32 @@ static int tex_rehash(VkrContext *c)
 
 static void tex_free_one(VkrContext *c, VkrTex *t)
 {
-    vkDestroyImageView(c->dev, t->view, NULL);
-    vkDestroyImage(c->dev, t->img, NULL);
-    vkFreeMemory(c->dev, t->mem, NULL);
     c->tex_bytes -= t->bytes;
-    free(t);
+    tex_destroy(c, t);
 }
 
 /* Textures not used for `age` flips: certainly not in flight (two frames
  * at most), and very likely dead -- a texture whose content changes every
- * frame gets a new key each time. Freed, the index rebuilt, and the
- * generation bumped so the backend drops the pointers it keeps. */
+ * frame gets a new key each time. Taken out, the index rebuilt, and the
+ * generation bumped so the backend drops the pointers it keeps. Freeing them
+ * all here took ~14 ms on an RTX 4090 (Windows), a late frame every two
+ * seconds: tex_free_dead does it, a few a frame. */
 static void tex_evict_old(VkrContext *c, uint32_t age)
 {
     uint32_t i, k = 0, freed = 0;
     for (i = 0; i < c->ntexs; i++) {
         VkrTex *t = c->texs[i];
         if (t != c->white && c->flip_serial - t->last_use > age) {
-            tex_free_one(c, t);
+            if (c->ndead == c->capdead) {
+                uint32_t cap = c->capdead ? c->capdead * 2 : 256;
+                VkrTex **p = (VkrTex **)realloc(c->dead, cap * sizeof *p);
+                if (p) { c->dead = p; c->capdead = cap; }
+            }
+            if (c->ndead < c->capdead) {
+                c->dead[c->ndead++] = t;
+                c->dead_bytes += t->bytes;
+            } else
+                tex_free_one(c, t);
             freed++;
         } else
             c->texs[k++] = t;
@@ -1640,6 +1968,41 @@ static void tex_evict_old(VkrContext *c, uint32_t age)
     c->ntexs = k;
     c->tex_gen++;
     tex_rehash(c);
+}
+
+/* One out of the evicted ones, in their order: the oldest are freed first. */
+static VkrTex *tex_dead_take(VkrContext *c, uint32_t i)
+{
+    VkrTex *t = c->dead[i];
+    memmove(c->dead + i, c->dead + i + 1, (--c->ndead - i) * sizeof *c->dead);
+    c->dead_bytes -= t->bytes;
+    return t;
+}
+
+/* An evicted texture of this size, to be filled again: the one that changes
+ * every frame needs no new image, nor do most others. */
+static VkrTex *tex_reuse(VkrContext *c, uint32_t w, uint32_t h, uint32_t levels)
+{
+    uint32_t i;
+    for (i = 0; i < c->ndead; i++)
+        if (c->dead[i]->w == w && c->dead[i]->h == h && c->dead[i]->levels == levels) {
+            VkrTex *t = tex_dead_take(c, i);
+            c->tex_bytes -= t->bytes;
+            return t;
+        }
+    return NULL;
+}
+
+/* Once a game frame: frees evicted textures for up to half a millisecond (at
+ * least one; more when they pile up), but for some to be filled again. */
+static void tex_free_dead(VkrContext *c)
+{
+    double t0 = vkr_now_ms(), most = c->ndead > 1000 ? 2.0 : 0.5;
+    while (c->ndead > 128 || c->dead_bytes > (32u << 20)) {
+        tex_free_one(c, tex_dead_take(c, 0));
+        if (vkr_now_ms() - t0 >= most)
+            break;
+    }
 }
 
 static void end_pass(VkrContext *c);
@@ -1656,6 +2019,9 @@ void vkr_destroy(VkrContext *c)
     shared_free(c);
     tex_free_all(c);
     free_pipes(c);
+    if (c->pcache_new)
+        pcache_save(c);
+    vkDestroyPipelineCache(c->dev, c->pcache, NULL);
     free_samplers(c);
     vkDestroyShaderModule(c->dev, c->vs, NULL);
     vkDestroyShaderModule(c->dev, c->fs, NULL);
@@ -1722,9 +2088,9 @@ static int flush_wait(VkrContext *c)
  * it, and the draws after them were dropped. */
 static int buf_room(VkrContext *c, size_t bytes)
 {
-    if (((c->buf_used + 255) & ~255u) + bytes <= VKR_BUF_BYTES)
+    if (((c->buf_used + 255) & ~255u) + bytes <= c->buf_size)
         return 1;
-    return bytes + 256 <= VKR_BUF_BYTES && flush_wait(c) && !c->buf_used;
+    return bytes + 256 <= c->buf_size && flush_wait(c) && !c->buf_used;
 }
 
 static int make_target(VkrContext *c, uint32_t w, uint32_t h, float zmax)
@@ -1884,7 +2250,10 @@ static int change_settings(VkrContext *c, const VkrSettings *s, uint32_t w, uint
         if (!make_scene(c))
             return 0;
     }
-    return !retarget || vkr_set_target(c, w, h, c->zmax);
+    if (retarget && !vkr_set_target(c, w, h, c->zmax))
+        return 0;
+    pipes_warm(c);
+    return 1;
 }
 
 int vkr_apply(VkrContext *c, const VkrSettings *want)
@@ -2323,17 +2692,41 @@ void vkr_offscreen_done(VkrContext *c)
     c->cur_off = -1;
 }
 
-/* Every level brings new targets: the one unused the longest makes room. Not
- * one of this frame, whose image a later draw may still sample. */
-static int off_make_room(VkrContext *c)
+/* Every level brings new targets, and so do some places in one: the target
+ * unused the longest makes room. One of the same size just takes the new key
+ * (*re) when no frame in flight can still sample it: waiting for the card
+ * here, with a frame half drawn, makes that frame late. Not one of this
+ * frame, whose image a later draw may still sample. */
+#define OFF_IDLE 4                      /* game frames: none that old is in flight */
+static int off_make_room(VkrContext *c, uint32_t key, uint32_t w, uint32_t h, float scale, struct VkrOff **re)
 {
     int i, old = 0;
+    struct VkrOff *o = NULL;
+    for (i = 0; i < c->noff; i++) {
+        uint32_t age = c->flip_serial - c->off[i].last_use;
+        if (age > OFF_IDLE && c->off[i].w == w && c->off[i].h == h && c->off[i].scale == scale
+            && (!o || age > c->flip_serial - o->last_use))
+            o = &c->off[i];
+    }
+    if (o) {
+        o->key = key; o->valid = 0; o->seen = 0;
+        o->tex->key = VKR_OFF_KEY | key;
+        for (i = 0; i < o->nold; i++) {
+            o->old[i].tex->key = VKR_OFF_KEY | key;
+            o->old[i].seen = 0;
+        }
+        o->last_use = c->flip_serial;
+        *re = o;
+        return 1;
+    }
     for (i = 1; i < c->noff; i++)
         if (c->flip_serial - c->off[i].last_use > c->flip_serial - c->off[old].last_use)
             old = i;
-    if (c->off[old].last_use == c->flip_serial || !flush_wait(c))
-        return 0;
-    vkDeviceWaitIdle(c->dev);           /* the frames in flight may sample it */
+    if (c->flip_serial - c->off[old].last_use <= OFF_IDLE) {
+        if (c->off[old].last_use == c->flip_serial || !flush_wait(c))
+            return 0;
+        vkDeviceWaitIdle(c->dev);       /* the frames in flight may sample it */
+    }
     off_free(c, &c->off[old]);
     c->off[old] = c->off[--c->noff];
     return begin_cmd(c);
@@ -2353,9 +2746,9 @@ int vkr_offscreen_use(VkrContext *c, uint32_t key, uint32_t w, uint32_t h, float
     if (c->cur_off >= 0 && o == &c->off[c->cur_off])
         return 1;
     vkr_offscreen_done(c);
+    if (!o && c->noff == VKR_OFF_MAX && !off_make_room(c, key, w, h, scale, &o))
+        return 0;
     if (!o) {
-        if (c->noff == VKR_OFF_MAX && !off_make_room(c))
-            return 0;
         o = &c->off[c->noff];
         memset(o, 0, sizeof *o);
         o->key = key; o->w = w; o->h = h; o->scale = scale; o->last_use = c->flip_serial;
@@ -2660,17 +3053,14 @@ VkrTex *vkr_tex_create(VkrContext *c, uint64_t key, uint32_t w, uint32_t h,
 VkrTex *vkr_tex_create_ex(VkrContext *c, uint64_t key, uint32_t w, uint32_t h,
                           const uint32_t *pixels, int mips)
 {
-    VkrTex *t = (VkrTex *)calloc(1, sizeof *t);
+    VkrTex *t;
     uint32_t levels = 1, l;
     VkImageCreateInfo ii = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-    VkMemoryRequirements mr;
-    VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     VkBufferImageCopy cp = {0};
     uint32_t off, bytes = w * h * 4;
-    int m;
 
-    if (!t || !w || !h || !buf_room(c, bytes)) { free(t); return NULL; }
+    if (!w || !h || !buf_room(c, bytes)) return NULL;
     off = (c->buf_used + 15) & ~15u;
     if (c->tex_mips < 0) {
         const char *e = getenv("RECOMP_TEX_MIPS");
@@ -2679,28 +3069,29 @@ VkrTex *vkr_tex_create_ex(VkrContext *c, uint64_t key, uint32_t w, uint32_t h,
     if (mips && c->tex_mips)
         for (l = w > h ? w : h; l > 1; l >>= 1)
             levels++;
-    ii.imageType = VK_IMAGE_TYPE_2D; ii.format = VK_FORMAT_B8G8R8A8_UNORM;
-    ii.extent.width = w; ii.extent.height = h; ii.extent.depth = 1;
-    ii.mipLevels = levels; ii.arrayLayers = 1; ii.samples = VK_SAMPLE_COUNT_1_BIT;
-    ii.tiling = VK_IMAGE_TILING_OPTIMAL;
-    ii.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT
-             | (levels > 1 ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0);
-    ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    if (vkCreateImage(c->dev, &ii, NULL, &t->img) != VK_SUCCESS) { free(t); return NULL; }
-    vkGetImageMemoryRequirements(c->dev, t->img, &mr);
-    m = find_mem(c, mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    ai.allocationSize = mr.size; ai.memoryTypeIndex = (uint32_t)(m < 0 ? 0 : m);
-    if (vkAllocateMemory(c->dev, &ai, NULL, &t->mem) != VK_SUCCESS) {
-        vkDestroyImage(c->dev, t->img, NULL); free(t); return NULL;
+    if (!(t = tex_reuse(c, w, h, levels))) {
+        if (!(t = (VkrTex *)calloc(1, sizeof *t)))
+            return NULL;
+        ii.imageType = VK_IMAGE_TYPE_2D; ii.format = VK_FORMAT_B8G8R8A8_UNORM;
+        ii.extent.width = w; ii.extent.height = h; ii.extent.depth = 1;
+        ii.mipLevels = levels; ii.arrayLayers = 1; ii.samples = VK_SAMPLE_COUNT_1_BIT;
+        ii.tiling = VK_IMAGE_TILING_OPTIMAL;
+        ii.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT
+                 | (levels > 1 ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0);
+        ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        if (vkCreateImage(c->dev, &ii, NULL, &t->img) != VK_SUCCESS || !tex_mem_get(c, t)) {
+            tex_destroy(c, t);
+            return NULL;
+        }
+        vi.image = t->img; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = ii.format;
+        vi.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        vi.subresourceRange.levelCount = levels; vi.subresourceRange.layerCount = 1;
+        vkCreateImageView(c->dev, &vi, NULL, &t->view);
+        t->levels = levels;
     }
-    vkBindImageMemory(c->dev, t->img, t->mem, 0);
-    vi.image = t->img; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = ii.format;
-    vi.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    vi.subresourceRange.levelCount = levels; vi.subresourceRange.layerCount = 1;
-    vkCreateImageView(c->dev, &vi, NULL, &t->view);
-    t->key = key; t->w = w; t->h = h;
+    t->key = key; t->w = w; t->h = h; t->bytes = 0;
 
-    if (!begin_cmd(c)) return NULL;
+    if (!begin_cmd(c)) { tex_destroy(c, t); return NULL; }
     end_pass(c);                         /* copies are not allowed inside a pass */
     memcpy(c->buf_map + off, pixels, bytes);
     c->buf_used = off + bytes;
@@ -2911,7 +3302,7 @@ int vkr_draw(VkrContext *c, const VkrVertex *v, uint32_t nverts,
     ib = vb + nverts * (uint32_t)sizeof *v;
     ub = (ib + nidx * 4 + 255) & ~255u;
     end = ub + (uint32_t)sizeof st->u;
-    if (end > VKR_BUF_BYTES) {
+    if (end > c->buf_size) {
         fprintf(stderr, "[VKR] upload buffer full\n");
         return 0;
     }
@@ -3039,7 +3430,7 @@ int vkr_draw_vsh(VkrContext *c, const float *in, uint32_t nverts, uint32_t nin,
         pk = reuse ? c->hf_pk_off : end;           /* the previous constants: shared by draws in a row */
         if (!reuse)
             end = pk + (uint32_t)sizeof c->vsh_consts;
-        if (end <= VKR_BUF_BYTES) {
+        if (end <= c->buf_size) {
             memcpy(c->buf_map + pi, c->hf_prev_in_p, in_bytes);
             if (!reuse) {
                 memcpy(c->buf_map + pk, c->hf_prev_const_p, sizeof c->vsh_consts);
@@ -3051,7 +3442,7 @@ int vkr_draw_vsh(VkrContext *c, const float *in, uint32_t nverts, uint32_t nin,
             c->hf_prev_const = pk / 16;
         }
     }
-    if (end > VKR_BUF_BYTES) {
+    if (end > c->buf_size) {
         fprintf(stderr, "[VKR] upload buffer full\n");
         return 0;
     }
@@ -3778,6 +4169,8 @@ static int flip_submit(VkrContext *c)
     c->upload_serial++;
     if (!c->hf_extra && ++c->flip_serial % 120 == 0)     /* every ~2 s: textures unused for 5 s */
         tex_evict_old(c, 300);
+    if (!c->hf_extra)
+        tex_free_dead(c);
     if (!c->hf_replay)                   /* else after the frame's images: vkr_hf_capture */
         tex_purge_due(c);
     return slot;
@@ -3901,6 +4294,20 @@ void vkr_hf_capture(VkrContext *c, int on)
     c->cap_state = 0;
     if (c->hf_replay)
         tex_purge_due(c);
+    {   /* RECOMP_FPS_STATS: how full the kept frames get */
+        static int stats = -1;
+        static uint32_t peak;
+        static double since;
+        if (stats < 0)
+            stats = getenv("RECOMP_FPS_STATS") != NULL;
+        if (stats) {
+            if (c->cap_end > peak) peak = c->cap_end;
+            if (vkr_now_ms() - since >= 1000.0) {
+                fprintf(stderr, "[HFPS] kept frames: %.1f MB at most\n", peak / 1048576.0);
+                peak = 0; since = vkr_now_ms();
+            }
+        }
+    }
     c->cap_n = 0; c->cap_npic = 0; c->cap_ndraw = 0; c->cap_last = -1; c->cap_tab = 0;
     c->cap_flat_at = 0; c->cap_nflat = 0;
     if (!on || c->cap_off || c->recording || c->in_pass || c->buf_used)
@@ -3916,7 +4323,7 @@ void vkr_hf_capture(VkrContext *c, int on)
     c->wait_ms += vkr_now_ms() - w0;
     s->users = 0;
     if (!s->buf) {
-        if (!make_buffer(c, VKR_BUF_BYTES, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT
+        if (!make_buffer(c, VKR_CAP_BYTES, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT
                          | VK_BUFFER_USAGE_INDEX_BUFFER_BIT
                          | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT
                          | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
@@ -3937,6 +4344,7 @@ void vkr_hf_capture(VkrContext *c, int on)
     memset(s->map, 0, 16);
     c->buf = s->buf;
     c->buf_map = s->map;
+    c->buf_size = VKR_CAP_BYTES;
     c->buf_used = 16;
     c->upload_serial++;
     c->cap_state = 1;
@@ -3969,7 +4377,7 @@ int vkr_hf_pairs_begin(VkrContext *c)
         return 0;
     tab = (c->cap_end + 15) & ~15u;
     end = tab + c->cap_ndraw * 16;
-    if (end > VKR_BUF_BYTES) {
+    if (end > VKR_CAP_BYTES) {
         cap_drop(c);
         return 0;
     }
@@ -3994,7 +4402,7 @@ int vkr_hf_prev(VkrContext *c, int i, const float *prev_in, uint32_t in_bytes, c
     pk = reuse ? c->cap_pk_off : end;
     if (!reuse)
         end = pk + (uint32_t)sizeof c->cap_pk;
-    if (end > VKR_BUF_BYTES) {                              /* no room: some draws blended and some */
+    if (end > VKR_CAP_BYTES) {                              /* no room: some draws blended and some */
         cap_drop(c);                                        /* not would tear the scene apart */
         return 0;
     }
