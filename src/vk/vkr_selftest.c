@@ -54,6 +54,17 @@ int main(int argc, char **argv)
         printf("upload buffer overflow: %s\n", ok ? "ok" : "FAIL (a texture or the draw was dropped)");
         if (!ok) return 2;
     }
+    {
+        /* A shadow map's address, later given to a texture of another size:
+         * the old image must not be handed out for it. */
+        const uint32_t key = 0x82540000u;
+        int ok = vkr_offscreen_use(c, key, 128, 128, 4.0f, zm);
+        vkr_clear(c, clear, 1, 1.0f);
+        vkr_offscreen_done(c);
+        ok = ok && vkr_offscreen_tex(c, key, 128, 128) && !vkr_offscreen_tex(c, key, 256, 256);
+        printf("old offscreen target: %s\n", ok ? "ok" : "FAIL (handed out for another texture)");
+        if (!ok) return 2;
+    }
     if (!vkr_read_back(c, px)) return 1;
 
     memcpy(hdr + 2, &sz, 4); memcpy(hdr + 10, &off, 4);

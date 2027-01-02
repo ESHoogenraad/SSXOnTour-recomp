@@ -613,6 +613,34 @@ static VkrTex *screen_tex(const Nv2aTexInfo *ti)
     return vkr_screen_tex(s_vk, ti->format == 0x1E);    /* X8R8G8B8 */
 }
 
+/* The GPU image of a render target (shadow maps) a stage samples, or NULL. A
+ * target outlives its event, and the game gives the memory to something else:
+ * a texture in another format or size there is not the target (issue #45). */
+static VkrTex *target_tex(const Nv2aTexInfo *ti)
+{
+    static uint32_t said[16];
+    static int nsaid;
+    uint32_t w, h;
+    int i;
+    if (ti->cube || !vkr_offscreen_size(s_vk, ti->offset, &w, &h))
+        return NULL;
+    if (ti->format == 0x06 || ti->format == 0x07 || ti->format == 0x12 || ti->format == 0x1E) {
+        VkrTex *tex = vkr_offscreen_tex(s_vk, ti->offset, ti->width, ti->height);
+        if (tex)
+            return tex;                 /* 32-bit, as off_target draws them */
+        if (w == ti->width && h == ti->height)
+            return NULL;                /* not drawn yet, or being drawn */
+    }
+    for (i = 0; i < nsaid && said[i] != ti->offset; i++)
+        ;
+    if (i == nsaid && nsaid < 16) {
+        said[nsaid++] = ti->offset;
+        fprintf(stderr, "[VKR] old offscreen target %08X %ux%u: now a texture, fmt %X %ux%u\n",
+                ti->offset, w, h, ti->format, ti->width, ti->height);
+    }
+    return NULL;
+}
+
 /* Bind the texture stages the combiners use. */
 static void bind_textures(VkrDrawState *st)
 {
@@ -659,7 +687,7 @@ static void bind_textures(VkrDrawState *st)
             continue;
         /* A render target drawn on the GPU (shadow maps): its image, not
          * guest memory (which nothing writes any more). */
-        tex = !ti.cube ? vkr_offscreen_tex(s_vk, ti.offset) : NULL;
+        tex = target_tex(&ti);
         screen = !tex && (tex = screen_tex(&ti)) != NULL;
         st->copies_screen |= screen && !s_offscreen_now;
         if (!tex)

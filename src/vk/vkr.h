@@ -85,10 +85,11 @@ int vkr_tex_update(VkrContext *c, VkrTex *t, uint64_t key, const uint32_t *pixel
 int vkr_has_bc7(VkrContext *c);
 /* Offscreen GPU targets keyed by the guest surface address (shadow maps):
  * make one current (w x h guest pixels, drawn at scale), go back to the
- * main target, or get its image to sample (NULL if never drawn). */
+ * main target, or get its image to sample (NULL if never drawn, or if w x h is
+ * not its size: the address holds something else now). */
 int     vkr_offscreen_use(VkrContext *c, uint32_t key, uint32_t w, uint32_t h, float scale, float zmax);
 void    vkr_offscreen_done(VkrContext *c);
-VkrTex *vkr_offscreen_tex(VkrContext *c, uint32_t key);
+VkrTex *vkr_offscreen_tex(VkrContext *c, uint32_t key, uint32_t w, uint32_t h);
 /* The main target as it is now, to sample; opaque: its alpha reads as 1. */
 VkrTex *vkr_screen_tex(VkrContext *c, int opaque);
 int     vkr_offscreen_size(VkrContext *c, uint32_t key, uint32_t *w, uint32_t *h);

@@ -2099,11 +2099,11 @@ int vkr_offscreen_size(VkrContext *c, uint32_t key, uint32_t *w, uint32_t *h)
     return 0;
 }
 
-VkrTex *vkr_offscreen_tex(VkrContext *c, uint32_t key)
+VkrTex *vkr_offscreen_tex(VkrContext *c, uint32_t key, uint32_t w, uint32_t h)
 {
     int i;
     for (i = 0; i < c->noff; i++)
-        if (c->off[i].key == key && c->off[i].valid) {
+        if (c->off[i].key == key && c->off[i].valid && c->off[i].w == w && c->off[i].h == h) {
             if (c->cur_off == i)
                 return NULL;            /* sampling the target being drawn: not supported */
             c->off[i].last_use = c->flip_serial;
