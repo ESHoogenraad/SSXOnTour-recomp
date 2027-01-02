@@ -324,6 +324,73 @@ void sub_00226C8E(void)
 }
 
 /*
+ * Events at 60 frames per second.
+ *
+ * The main loop (0x001BC310) runs the game's logic in fixed steps, 60 a second
+ * (app + 0x14 = 60, + 0x18 = 1/60; at most 12 steps to catch up, + 0x24), and
+ * draws afterwards. While the byte at app + 0x38 is set it waits for two steps
+ * before it draws. The race screen's update (this function, vtable 0x00316A00
+ * + 0x14) sets that byte on every step, and leaving the race (0x000DD930)
+ * clears it: events draw at 30 on the console while their logic runs at 60.
+ *
+ * Clearing the byte after the update makes the loop draw after every step.
+ * The logic is not touched, so the game's speed stays the same. The race's
+ * draw (0x000DDEF0) takes its own time step from the number of updates since
+ * the last draw (race + 0x78, divided by 60), so it follows by itself.
+ *
+ * RECOMP_FPS30=1 keeps the original rate. RECOMP_LOOP_TRACE=1 logs steps and
+ * drawn frames per second in events.
+ */
+extern void sub_000DE4F0_gen(void);
+extern void sub_000DDEF0_gen(void);
+static unsigned loop_steps, loop_draws;
+
+static void loop_trace(void)
+{
+    static int on = -1;
+    static DWORD last;
+    DWORD now;
+    if (on < 0) {
+        const char *e = getenv("RECOMP_LOOP_TRACE");
+        on = e && atoi(e);
+    }
+    if (!on)
+        return;
+    now = GetTickCount();
+    if (now - last < 1000)
+        return;
+    if (last && now - last < 1500)
+        fprintf(stderr, "[LOOP] %.1f steps/s, %.1f draws/s\n",
+                loop_steps * 1000.0 / (now - last), loop_draws * 1000.0 / (now - last));
+    last = now;
+    loop_steps = loop_draws = 0;
+}
+
+void sub_000DE4F0(void)
+{
+    static int fps30 = -1;
+    uint32_t app;
+    if (fps30 < 0) {
+        const char *e = getenv("RECOMP_FPS30");
+        fps30 = e && atoi(e);
+    }
+    sub_000DE4F0_gen();
+    app = MEM32(VA(0x003E29D0));
+    if (!fps30 && app >= 0x10000u)
+        ST8(app + 0x38, 0);
+    loop_steps++;
+    loop_trace();
+}
+
+/* The race's draw: al = 0 when the renderer was not ready and nothing was drawn. */
+void sub_000DDEF0(void)
+{
+    sub_000DDEF0_gen();
+    if (g_eax & 0xFF)
+        loop_draws++;
+}
+
+/*
  * Widescreen: D3DXMatrixPerspectiveFovLH(pOut, fovy, aspect, zn, zf).
  *
  * Its only caller is the race camera (sub_001E4930), called twice every frame

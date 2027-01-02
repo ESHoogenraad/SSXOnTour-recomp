@@ -1,7 +1,10 @@
 /* src/ssxot_overrides.c, sub_0021ED94: the disk thread's block scan must see a
  * request's end marker even when the loader is waiting for the guest CPU.
  * The generated body is faked with the one step that matters: publish the
- * block, unlock, then read its tag again. Guest memory is a buffer. */
+ * block, unlock, then read its tag again. Guest memory is a buffer.
+ *
+ * sub_000DE4F0, the race's update: it makes the main loop draw after every
+ * second step only, and events must draw after every one. */
 #include "recomp/gen/recomp_types.h"
 #include "sprite_tag.h"
 #include <stdio.h>
@@ -11,14 +14,17 @@
 #define BLOCK     (BASE + 0x100u)
 #define END_TAG   0x6C454353u
 #define FREE_TAG  0xFFFFFFFEu
+#define APP_PTR   0x003E29D0u           /* the main loop's object */
+#define APP       (BASE + 0x200u)
 
-static uint32_t s_ram[0x100];
+static uint32_t s_ram[(APP_PTR + 4u - BASE) / 4u];
 ptrdiff_t g_xbox_mem_offset;
 RECOMP_TLS uint32_t g_eax, g_ecx, g_esp;
 RECOMP_TLS double g_fp_stack[8];
 RECOMP_TLS int g_fp_top;
 
 void sub_0021ED94(void);
+void sub_000DE4F0(void);
 
 static int s_no_preempt, s_loader_waits;
 void xbox_NoPreemptEnter(void) { s_no_preempt++; }
@@ -38,8 +44,12 @@ void sub_0021ED94_gen(void)
     g_eax = MEM32(BLOCK) == END_TAG;
 }
 
+/* The race's update as the game has it: wait for two steps before drawing. */
+void sub_000DE4F0_gen(void) { ST8(APP + 0x38, 1); }
+
 /* The rest of what ssxot_overrides.c links to; never called here. */
 #define UNUSED(name) void name(void) { fprintf(stderr, "unexpected call: " #name "\n"); abort(); }
+UNUSED(sub_000DDEF0_gen)
 UNUSED(sub_00094560_gen) UNUSED(sub_00094680_gen) UNUSED(sub_00094EB0_gen) UNUSED(sub_00095210_gen)
 UNUSED(sub_0009D060_gen) UNUSED(sub_0021E575_gen) UNUSED(sub_00221F4C_gen) UNUSED(sub_00225DEE_gen)
 UNUSED(sub_00226C8E_gen) UNUSED(sub_0022CF1C_gen) UNUSED(sub_002C0886_gen) UNUSED(sub_002C2730_gen)
@@ -52,6 +62,17 @@ UNUSED(GetTickCount)
 UNUSED(sub_001D84F0_gen)
 
 static int fails;
+
+static void check_draw_every_step(void)
+{
+    ST32(APP_PTR, APP);
+    sub_000DE4F0();
+    if (MEM8(APP + 0x38)) {
+        fprintf(stderr, "FAIL events draw after every second step only\n");
+        fails++;
+    }
+}
+
 static void check(const char *what, uint32_t tag, int loader_waits, uint32_t want)
 {
     ST32(BLOCK, tag);
@@ -292,6 +313,8 @@ static void check_widescreen(void)
 int main(void)
 {
     g_xbox_mem_offset = (ptrdiff_t)((uintptr_t)s_ram - BASE);
+    unsetenv("RECOMP_FPS30");           /* a player's own setting is no reason to fail */
+    check_draw_every_step();
     check("end marker, nobody waiting", END_TAG, 0, 1);
     check("end marker, the loader waiting", END_TAG, 1, 1);
     check("ordinary block, the loader waiting", 0x12345678u, 1, 0);

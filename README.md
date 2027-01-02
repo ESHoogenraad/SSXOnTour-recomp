@@ -191,6 +191,11 @@ Alt+Enter switches in the game. `tools/play.sh` starts in a window unless you se
 it; "4:3 (original)" turns it off. Without the launcher: `RECOMP_WIDESCREEN=16:9 tools/play.sh` (or `21:9`, `32:9`,
 `0`). Untick "HUD at the screen edges" to keep the HUD in the middle 4:3.
 
+**Frame rate:** events draw 60 frames a second, like the menus; on the Xbox they draw 30. The game's speed is the same.
+A computer that cannot keep up draws fewer frames, less evenly. `RECOMP_FPS30=1` gives the Xbox's 30 back:
+`RECOMP_FPS30=1 tools/play.sh`, in the folder the setup installed `RECOMP_FPS30=1 "./Play SSX On Tour.sh"`, or in Steam the
+launch options `RECOMP_FPS30=1 %command%`.
+
 **Intro movies** are skipped. To watch them, untick "Skip the intro movies" in the launcher, or run
 `RECOMP_SKIP_INTRO=0 tools/play.sh`.
 
